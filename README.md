@@ -123,4 +123,4 @@ $$\langle |m| \rangle = \left(1 - \sinh^{-4}\!\frac{2}{T}\right)^{1/8}$$
 
 **A. S. Amari Rabah**
 
-Developed as part of the coursework for *Monte Carlo Methods and Statistical Physics* — Master's Degree in Physics: Radiation, Nanotechnology, Particles and Astrophysics, University of Granada, Spain.
+Developed as part of the coursework for *Computational Methods in Non-Linear Physics* — Master's Degree in Physics and Mathematics - Fisymat, University of Granada, Spain.
