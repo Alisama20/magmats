@@ -1,0 +1,302 @@
+"""What a material does: its Curie temperature, and how it cools with a field."""
+
+from __future__ import annotations
+
+import dataclasses
+from dataclasses import dataclass
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+from scipy.integrate import quad
+from scipy.interpolate import PchipInterpolator
+
+from .material import BOLTZMANN, MAGNETON, Material
+from .simulate import simulate
+
+Array = NDArray[np.float64]
+
+
+@dataclass(frozen=True)
+class Curie:
+    """Curie temperature of a material.
+
+    Attributes
+    ----------
+    temperature, error
+        Temperature in kelvin and its standard error. The error does not have the effect of the
+        size of the blocks.
+    sizes
+        Cells in each direction of the small block and the large one.
+    temperatures
+        Temperatures of the last simulation.
+    cumulants, errors
+        Cumulant of Binder of both blocks, and its error.
+    """
+
+    temperature: float
+    error: float
+    sizes: tuple[int, int]
+    temperatures: Array = dataclasses.field(repr=False)
+    cumulants: Array = dataclasses.field(repr=False)
+    errors: Array = dataclasses.field(repr=False)
+
+
+def curie_temperature(
+    material: Material,
+    *,
+    size: int | None = None,
+    steps: int = 3000,
+    copies: int = 4,
+    seed: int | None = None,
+) -> Curie:
+    """Find the temperature where a material stops being a magnet.
+
+    The cumulant of Binder of a block and of another one twice as wide are equal at the Curie
+    temperature. Three simulations get closer and closer to it.
+
+    Parameters
+    ----------
+    material
+        The material.
+    size
+        Cells in each direction of the small block. By default it has about 500 atoms.
+    steps, copies, seed
+        As in `simulate`, for the last simulation.
+
+    Examples
+    --------
+    >>> from magmats import BOLTZMANN, Material, square
+    >>> model = Material("Ising", square(), [BOLTZMANN], ising=True)
+    >>> found = curie_temperature(model, size=8, steps=2000, seed=1)
+    >>> abs(found.temperature - 2.269) < 0.05
+    True
+    """
+    crystal = material.crystal
+    if size is None:
+        size = max(4, round((500 / crystal.atoms) ** (1 / crystal.dimension)))
+    if size < 2:
+        raise ValueError("size has to be at least two")
+    if material.mean_field <= 0:
+        raise ValueError("the exchange does not make a ferromagnet")
+    seeds = iter(np.random.SeedSequence(seed).generate_state(40))
+    one = material.ising or material.axial > 1 or material.anisotropy > 0
+
+    # Without order the cumulant goes to a limit that depends on the components of the moment.
+    limit = 0.0 if one else 4 / 9
+    scan = material.mean_field * np.linspace(1.1, 0.1, 21)
+    first = simulate(material, scan, size=size, steps=steps // 4, copies=copies, seed=next(seeds))
+    ordered = np.flatnonzero(first.binder > (limit + 2 / 3) / 2)
+    centre, sizes = scan[ordered[0]] if len(ordered) else 0.0, (size, 2 * size)
+    for width, part in ((0.15, 2), (0.03, 1)):
+        for _ in range(8):
+            if centre < scan[-1]:
+                raise ValueError("no Curie temperature above a tenth of the one of mean field")
+            near = centre * np.linspace(1 - width, 1 + width, 9)
+            runs = [
+                simulate(material, near, size=n, steps=steps // part, copies=copies, seed=s)
+                for n, s in zip(sizes, seeds, strict=False)
+            ]
+            cumulants = np.stack([run.binder for run in runs])
+            errors = np.stack([run.binder_error for run in runs])
+            gap, spread = cumulants[1] - cumulants[0], np.hypot(*errors) + 1e-12
+            # The gap is positive below the Curie temperature and negative above it.
+            below = int(np.argmax(np.concatenate([[0], np.cumsum(gap / spread)])))
+            if 0 < below < len(near):
+                centre = (near[below - 1] + near[below]) / 2
+                break
+            # The temperature is out of the window, so the window moves.
+            centre = near[0] if below == 0 else near[-1]
+    noise = np.random.default_rng(next(seeds)).standard_normal((200, len(near)))
+    zeros = np.array([_zero(near, one, spread, centre) for one in gap + noise * spread])
+    best = _zero(near, gap, spread, centre)
+    return Curie(best, float(zeros.std()), sizes, near, cumulants, errors)
+
+
+def _zero(temperatures: Array, gap: Array, error: Array, guess: float) -> float:
+    """Temperature where a parabola through the gap is zero."""
+    middle, scale = temperatures.mean(), np.ptp(temperatures) / 2
+    roots = np.roots(np.polyfit((temperatures - middle) / scale, gap, 2, w=1 / error))
+    real = roots.real[np.abs(roots.imag) < 1e-9]
+    if not len(real):
+        return guess
+    found = middle + scale * real
+    return float(np.clip(found[np.argmin(np.abs(found - guess))], *temperatures[[0, -1]]))
+
+
+def calibrate(material: Material, curie: float, **options: int) -> Material:
+    """Change the energies of a material by a factor, to get a Curie temperature that you know.
+
+    Parameters
+    ----------
+    material
+        A material whose exchange constants only have the correct ratios.
+    curie
+        Curie temperature in kelvin, from a measurement for example.
+    options
+        Options of `curie_temperature`.
+    """
+    if not curie > 0:
+        raise ValueError("the Curie temperature has to be positive")
+    return material.scaled(curie / curie_temperature(material, **options).temperature)
+
+
+@dataclass(frozen=True)
+class Cooling:
+    """Magnetic cooling of a material, or magnetocaloric effect.
+
+    Attributes
+    ----------
+    material
+        The material.
+    temperatures
+        Temperatures in kelvin.
+    field
+        Final field in tesla. The first one is zero.
+    entropy, error
+        Change of the entropy with the field at a constant temperature, in J/(kg K), and its
+        standard error. It is negative.
+    heat
+        Heat capacity of the spins at the final field, in J/(kg K).
+    """
+
+    material: Material
+    temperatures: Array
+    field: float
+    entropy: Array
+    error: Array
+    heat: Array = dataclasses.field(repr=False)
+
+    @property
+    def rise(self) -> Array:
+        """Rise of the temperature in kelvin if the material keeps its heat.
+
+        The heat capacity is the one of the spins and the one of the lattice, from the theory of
+        Debye.
+        """
+        material = self.material
+        if material.debye is None:
+            raise ValueError("the material needs its Debye temperature")
+        lattice = material.atoms * material.entropy_unit * _debye(self.temperatures, material.debye)
+        capacity = PchipInterpolator(self.temperatures, lattice + self.heat, extrapolate=True)
+        out = np.empty(len(self.temperatures))
+        for i, (start, change) in enumerate(zip(self.temperatures, self.entropy, strict=True)):
+            # The heat that the spins lose goes to the lattice and to the spins themselves.
+            end = start
+            for _ in range(20):
+                middle = (start + end) / 2
+                end = start * float(np.exp(-change / capacity(min(middle, self.temperatures[-1]))))
+            out[i] = end - start
+        return out
+
+    @property
+    def capacity(self) -> float:
+        """Heat in J/kg that a cycle moves between the two temperatures of half the maximum."""
+        change = PchipInterpolator(self.temperatures, -self.entropy)
+        fine = np.linspace(self.temperatures[0], self.temperatures[-1], 2001)
+        values = change(fine)
+        inside = values >= values.max() / 2
+        if inside[0] or inside[-1]:
+            raise ValueError("the temperatures do not reach half of the maximum on both sides")
+        first, last = np.flatnonzero(inside)[[0, -1]]
+        return float(change.integrate(fine[first], fine[last]))
+
+
+def _debye(temperatures: Array, limit: float) -> Array:
+    """Heat capacity of a lattice, in Boltzmann constants for each atom."""
+
+    def part(x: float) -> float:
+        return x**4 * np.exp(-x) / (-np.expm1(-x)) ** 2 if x else 0.0
+
+    return np.array([9 * (t / limit) ** 3 * quad(part, 0, limit / t)[0] for t in temperatures])
+
+
+def cooling(
+    material: Material,
+    temperatures: ArrayLike,
+    field: float,
+    *,
+    size: int | None = None,
+    steps: int = 1000,
+    copies: int = 2,
+    seed: int | None = None,
+) -> Cooling:
+    r"""Calculate how much a field cools or heats a material.
+
+    The change of the entropy comes from two formulas that do not need numerical derivatives of
+    the temperature. One is the relation of Maxwell, where the slope is a fluctuation,
+
+    .. math:: \Delta S = \int_0^B \frac{\langle EM\rangle - \langle E\rangle\langle M\rangle}
+              {k T^2}\, dB ,
+
+    and the other one is the difference of energy and free energy,
+
+    .. math:: T \Delta S = E(B) - E(0) + \int_0^B M\, dB .
+
+    The result is their mean, with weights from their errors.
+
+    Parameters
+    ----------
+    material
+        The material. It needs its mass.
+    temperatures
+        Temperatures in kelvin, in increasing order.
+    field
+        Final field in tesla.
+    size
+        Cells in each direction. By default there are about 8000 atoms. A small block has too
+        much order without a field, so its change of entropy is too small.
+    steps, copies, seed
+        As in `simulate`.
+
+    Examples
+    --------
+    >>> from magmats import gadolinium
+    >>> found = cooling(gadolinium(), [270, 295, 320], 2, size=6, steps=400, seed=1)
+    >>> bool(found.entropy[1] == found.entropy.min())
+    True
+    """
+    kelvin = np.atleast_1d(np.asarray(temperatures, dtype=float))
+    if kelvin.ndim != 1 or np.any(np.diff(kelvin) <= 0):
+        raise ValueError("the temperatures have to increase")
+    if not field > 0:
+        raise ValueError("the field has to be positive")
+    unit = material.entropy_unit
+    crystal = material.crystal
+    if size is None:
+        size = max(4, round((8000 / crystal.atoms) ** (1 / crystal.dimension)))
+    nodes, weights = np.polynomial.legendre.leggauss(6)
+    nodes, weights = (nodes + 1) / 2, weights / 2
+    # The moment grows fast in small fields, so there are more points there.
+    tesla = np.concatenate([[0.0], field * nodes**2, [field]])
+    weights = np.concatenate([[0.0], 2 * field * nodes * weights, [0.0]])
+    run = simulate(
+        material,
+        kelvin[:, None],
+        tesla[None],
+        size=size,
+        steps=steps,
+        copies=copies,
+        seed=seed,
+    )
+    moment = material.moment * MAGNETON / BOLTZMANN * weights
+    slope, slope_error = run._slope()
+    along, along_error = run._magnetization()
+    energy, energy_error = run.energy / BOLTZMANN, run.energy_error / BOLTZMANN
+    values = np.stack(
+        [
+            slope @ moment,
+            (energy[:, -1] - energy[:, 0] + along @ moment) / kelvin,
+        ]
+    )
+    errors = np.stack(
+        [
+            np.sqrt(slope_error**2 @ moment**2),
+            np.sqrt(energy_error[:, -1] ** 2 + energy_error[:, 0] ** 2 + along_error**2 @ moment**2)
+            / kelvin,
+        ]
+    )
+    share = errors**-2 / (errors**-2).sum(axis=0)
+    return Cooling(
+        material, kelvin, float(field), unit * (share * values).sum(axis=0),
+        unit * np.sqrt(((share * errors) ** 2).sum(axis=0)), unit * run.heat_capacity[:, -1],
+    )  # fmt: skip
