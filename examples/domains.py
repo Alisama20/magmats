@@ -16,7 +16,8 @@ def main():
     material = chromium_triiodide()
     vectors = np.array(material.crystal.vectors)[:, :2]
     cells = np.stack(np.meshgrid(np.arange(SIDE), np.arange(SIDE), indexing="ij"), axis=-1)
-    places = ((cells[:, :, None] + np.array(material.crystal.positions)) @ vectors).reshape(-1, 2)
+    atoms = np.array(material.crystal.positions)[:, :2]
+    places = ((cells[:, :, None] + atoms) @ vectors).reshape(-1, 2)
     width, height = SIDE * vectors[0, 0], SIDE * vectors[1, 1]
     places[:, 0] %= width
     pixels = np.stack(np.meshgrid(np.linspace(0, width, 500), np.linspace(0, height, 433)), -1)

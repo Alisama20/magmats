@@ -49,7 +49,10 @@ def curie_temperature(
     copies: int = 4,
     seed: int | None = None,
 ) -> Curie:
-    """Find the temperature where a material stops being a magnet.
+    """Find the temperature where the order of the spins of a material ends.
+
+    It is the Curie temperature of a ferromagnet or a ferrimagnet, and the Neel temperature of an
+    antiferromagnet.
 
     The cumulant of Binder of a block and of another one twice as wide are equal at the Curie
     temperature. Three simulations get closer and closer to it.
@@ -73,16 +76,23 @@ def curie_temperature(
     """
     crystal = material.crystal
     if size is None:
-        size = max(4, round((500 / crystal.atoms) ** (1 / crystal.dimension)))
+        least = 4 if crystal.atoms <= 8 else 3
+        size = max(least, round((500 / crystal.atoms) ** (1 / crystal.dimension)))
+        size += size % 2 if np.any(material.order.waves) else 0
     if size < 2:
         raise ValueError("size has to be at least two")
-    if material.mean_field <= 0:
-        raise ValueError("the exchange does not make a ferromagnet")
+    if material.order.name == "none":
+        raise ValueError("without exchange there is no Curie temperature")
+    if material.order.name == "other":
+        raise ValueError("the pattern of the spins does not repeat in one or two cells")
+    if crystal.dimension < 3 and not material.easy_axis:
+        raise ValueError("a layer without an easy axis has no Curie temperature")
     seeds = iter(np.random.SeedSequence(seed).generate_state(40))
-    one = material.ising or material.axial > 1 or material.anisotropy > 0
+    one = material.easy_axis
 
-    # Without order the cumulant goes to a limit that depends on the components of the moment.
-    limit = 0.0 if one else 4 / 9
+    # Without order the cumulant goes to a limit that depends on the components of the order.
+    components = len(material.order.waves) * (1 if one else 3)
+    limit = 1 - (components + 2) / (3 * components)
     scan = material.mean_field * np.linspace(1.1, 0.1, 21)
     first = simulate(material, scan, size=size, steps=steps // 4, copies=copies, seed=next(seeds))
     ordered = np.flatnonzero(first.binder > (limit + 2 / 3) / 2)
@@ -278,7 +288,7 @@ def cooling(
         copies=copies,
         seed=seed,
     )
-    moment = material.moment * MAGNETON / BOLTZMANN * weights
+    moment = MAGNETON / BOLTZMANN * weights
     slope, slope_error = run._slope()
     along, along_error = run._magnetization()
     energy, energy_error = run.energy / BOLTZMANN, run.energy_error / BOLTZMANN

@@ -11,30 +11,40 @@ from magmats import (
     cooling,
     cubic,
     curie_temperature,
+    film,
     gadolinium,
     honeycomb,
     square,
+    triangular,
 )
 
 
 @pytest.mark.parametrize(
-    ("crystal", "ising", "exact"),
+    ("crystal", "exchange", "ising", "exact"),
     [
         # Onsager, Physical Review 65, 117 (1944), and Houtappel, Physica 16, 425 (1950).
-        (square(), True, 2 / np.log(1 + 2**0.5)),
-        (honeycomb(), True, 2 / np.log(2 + 3**0.5)),
+        (square(), 1, True, 2 / np.log(1 + 2**0.5)),
+        (honeycomb(), 1, True, 2 / np.log(2 + 3**0.5)),
         # Chen, Ferrenberg and Landau, Physical Review B 48, 3249 (1993).
-        (cubic(), False, 1 / 0.6930),
+        # The Neel temperature of the antiferromagnet is the same.
+        (cubic(), -1, False, 1 / 0.693035),
     ],
 )
-def test_curie_temperature(crystal, ising, exact):
-    size = 7 if crystal.dimension == 3 else 16
-    material = Material("test", crystal, [BOLTZMANN], ising=ising)
+def test_curie_temperature(crystal, exchange, ising, exact):
+    size = 6 if crystal.dimension == 3 else 16
+    material = Material("test", crystal, [exchange * BOLTZMANN], ising=ising)
     found = curie_temperature(material, size=size, steps=2000, seed=1)
     # Blocks of this size give a temperature that is about 0.3 % low.
     assert found.temperature == pytest.approx(exact, rel=0.006)
     assert found.error < 0.002 * exact
     assert found.sizes[1] == 2 * found.sizes[0]
+
+
+def test_a_film_of_two_layers():
+    # Laosiritaworn, Poulter and Staunton, Physical Review B 70, 104413 (2004).
+    material = film(Material("test", cubic(), [BOLTZMANN], ising=True), 2)
+    found = curie_temperature(material, size=12, steps=2000, seed=1)
+    assert found.temperature == pytest.approx(3.2076, rel=0.01)
 
 
 def test_calibrate():
@@ -45,8 +55,9 @@ def test_calibrate():
 
 
 def test_a_chain_has_no_curie_temperature():
-    with pytest.raises(ValueError, match="no Curie temperature"):
-        curie_temperature(Material("test", chain(), [BOLTZMANN]), size=200, steps=400, seed=1)
+    material = Material("test", chain(), [BOLTZMANN], ising=True)
+    with pytest.raises(ValueError, match="no Curie temperature above"):
+        curie_temperature(material, size=200, steps=400, seed=1)
 
 
 def test_cooling_of_free_spins():
@@ -89,7 +100,9 @@ def test_gadolinium():
 @pytest.mark.parametrize(
     ("wrong", "message"),
     [
-        (lambda: curie_temperature(Material("test", cubic(), [-1.0])), "ferromagnet"),
+        (lambda: curie_temperature(Material("test", cubic(), [0.0])), "without exchange"),
+        (lambda: curie_temperature(Material("test", triangular(), [-1.0])), "pattern"),
+        (lambda: curie_temperature(Material("test", square(), [1.0])), "easy axis"),
         (lambda: curie_temperature(gadolinium(), size=1), "size"),
         (lambda: calibrate(gadolinium(), -5), "positive"),
         (lambda: cooling(gadolinium(), [300, 200], 2), "increase"),
