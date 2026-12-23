@@ -4,12 +4,26 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Final
+from functools import cached_property
+from itertools import product
+from typing import Final, cast
 
 import numpy as np
 from numpy.typing import NDArray
 
-from .crystal import Crystal, bcc, fcc, hcp, honeycomb, neighbour_table, star
+from .crystal import (
+    Bond,
+    Crystal,
+    bcc,
+    bonds_by_kinds,
+    bonds_by_shells,
+    bonds_by_vectors,
+    fcc,
+    garnet,
+    hcp,
+    honeycomb,
+    neighbour_table,
+)
 
 BOLTZMANN: Final = 0.08617333262
 """Boltzmann constant in meV/K. An exchange of this size gives temperatures in units of it."""
@@ -19,17 +33,49 @@ GAS: Final = 8.314462618
 """Gas constant in J/(mol K)."""
 _RYDBERG = 13.605693123  # meV in a thousandth of a rydberg
 
-Exchange = Sequence[float] | Mapping[tuple[float, float, float], float]
+Exchange = (
+    Sequence[float]
+    | Sequence[Bond]
+    | Mapping[tuple[float, float, float], float]
+    | Mapping[tuple[str, str, float], float]
+)
+
+
+@dataclass(frozen=True)
+class Order:
+    """How the spins of a material point at zero temperature.
+
+    It is the pattern that appears first when the material gets cold, in the theory of mean
+    field.
+
+    Attributes
+    ----------
+    name
+        ``"ferromagnet"``, ``"antiferromagnet"``, ``"ferrimagnet"``, ``"other"`` if the pattern
+        does not repeat in one or two cells, such as a spiral, or ``"none"`` without exchange.
+    waves
+        Wave of each pattern. In each direction it is 0 if the cells are equal, and 1/2 if the
+        spins of the next cell are opposite. Some materials have several equivalent patterns.
+    amplitudes
+        Spin of each atom of the cell in each pattern.
+    temperature
+        Temperature in kelvin where the pattern appears in the theory of mean field.
+    """
+
+    name: str
+    waves: tuple[tuple[float, ...], ...]
+    amplitudes: NDArray[np.float64]
+    temperature: float
 
 
 @dataclass(frozen=True)
 class Material:
-    r"""A magnetic material with one kind of magnetic atom.
+    r"""A magnetic material.
 
     The spins are unit vectors :math:`e_i` and the energy is
 
     .. math:: E = -\sum_{i<j} J_{ij}\,(e_i^x e_j^x + e_i^y e_j^y + a\,e_i^z e_j^z)
-              - K \sum_i (e_i^z)^2 - \mu B \sum_i e_i^z .
+              - \sum_i K_i (e_i^z)^2 - \sum_i \mu_i B e_i^z .
 
     Each pair is counted once.
 
@@ -40,13 +86,20 @@ class Material:
     crystal
         Positions of the magnetic atoms.
     exchange
-        Exchange :math:`J` in meV. A list has one value for each shell of neighbours. In a cubic
-        crystal it can also be a dictionary from vectors, in units of the side of the cube, to
-        values. Each vector then stands for all the equivalent ones.
+        Exchange :math:`J` in meV. If it is negative, the spins want to be opposite. There are
+        four ways to give it:
+
+        - a list with one value for each shell of neighbours,
+        - in a cubic crystal, a dictionary from vectors, in units of the side of the cube, to
+          values, where each vector stands for all the equivalent ones,
+        - a dictionary from two kinds of atoms and their distance in angstrom to values,
+        - a list of `Bond`, with each pair once.
     moment
-        Magnetic moment :math:`\mu` of each atom in Bohr magnetons.
+        Magnetic moment :math:`\mu` of each atom in Bohr magnetons. It is a number, or a
+        dictionary from kinds of atoms to numbers.
     anisotropy
-        Energy :math:`K` in meV for each atom. If it is positive the axis z is easy.
+        Energy :math:`K` in meV for each atom, also as a number or a dictionary. If it is
+        positive the axis z is easy.
     axial
         Ratio :math:`a` between the exchange of the component z and the one of the others.
     ising
@@ -62,13 +115,15 @@ class Material:
     --------
     >>> round(iron().mean_field)
     1415
+    >>> yttrium_iron_garnet().order.name
+    'ferrimagnet'
     """
 
     name: str
     crystal: Crystal
     exchange: Exchange = field(hash=False)
-    moment: float = 1.0
-    anisotropy: float = 0.0
+    moment: float | Mapping[str, float] = field(default=1.0, hash=False)
+    anisotropy: float | Mapping[str, float] = field(default=0.0, hash=False)
     axial: float = 1.0
     ising: bool = False
     mass: float | None = None
@@ -76,46 +131,143 @@ class Material:
     atoms: float = 1.0
 
     def __post_init__(self) -> None:
-        values = self.exchange.values() if isinstance(self.exchange, Mapping) else self.exchange
-        if not len(self.exchange) or not np.all(np.isfinite(list(values))):
+        if not len(self.exchange):
             raise ValueError("the material needs at least one exchange constant")
-        if isinstance(self.exchange, Mapping):
-            vectors = np.array(self.crystal.vectors)
-            if not (
-                vectors.shape == (3, 3)
-                and np.allclose(vectors, vectors[0, 0] * np.eye(3))
-                and vectors[0, 0] > 0
-            ):
-                raise ValueError("exchange by vectors needs a cubic cell")
-        for name in ("moment", "mass", "debye", "atoms"):
+        for name in ("mass", "debye", "atoms"):
             value = getattr(self, name)
             if value is not None and not value > 0:
                 raise ValueError(f"{name} has to be positive")
+        if not np.all(self.moments > 0):
+            raise ValueError("moment has to be positive")
+        if not np.all(np.isfinite([bond.exchange for bond in self.bonds])):
+            raise ValueError("the exchange has to be a number")
 
-    def bonds(self) -> list[tuple[float, int, float]]:
-        """Distance in angstrom, number of neighbours and exchange in meV of each shell."""
-        if isinstance(self.exchange, Mapping):
-            side = self.crystal.vectors[0][0]
-            return [
-                (side * float(np.linalg.norm(vector)), len(star(vector)), float(value))
-                for vector, value in self.exchange.items()
-            ]
-        shells = self.crystal.shells(len(self.exchange))
-        return [
-            (distance, number, float(value))
-            for (distance, number), value in zip(shells, self.exchange, strict=True)
-        ]
+    def _each(self, value: float | Mapping[str, float]) -> NDArray[np.float64]:
+        """Value of a quantity for each atom of the cell."""
+        kinds = self.crystal.kinds
+        if not isinstance(value, Mapping):
+            return np.full(len(kinds), float(value))
+        if set(value) != set(kinds):
+            raise ValueError(f"the kinds of atoms are {sorted(set(kinds))}")
+        return np.array([float(value[kind]) for kind in kinds])
+
+    @property
+    def moments(self) -> NDArray[np.float64]:
+        """Moment of each atom of the cell in Bohr magnetons."""
+        return self._each(self.moment)
+
+    @property
+    def anisotropies(self) -> NDArray[np.float64]:
+        """Anisotropy of each atom of the cell in meV."""
+        return self._each(self.anisotropy)
+
+    @property
+    def easy_axis(self) -> bool:
+        """Whether the spins prefer the axis z."""
+        return self.ising or self.axial > 1 or bool(np.any(self.anisotropies > 0))
+
+    @cached_property
+    def bonds(self) -> tuple[Bond, ...]:
+        """All the bonds of the atoms of a cell, with each pair once."""
+        crystal, exchange = self.crystal, self.exchange
+        if isinstance(exchange, Mapping):
+            if len(next(iter(exchange))) != 3:
+                raise ValueError("the exchange needs vectors, or two kinds and a distance")
+            if isinstance(next(iter(exchange))[0], str):
+                both = bonds_by_kinds(
+                    crystal, cast("Mapping[tuple[str, str, float], float]", exchange)
+                )
+            else:
+                vectors = np.array(crystal.vectors)
+                if not (
+                    vectors.shape == (3, 3)
+                    and np.allclose(vectors, vectors[0, 0] * np.eye(3))
+                    and vectors[0, 0] > 0
+                ):
+                    raise ValueError("exchange by vectors needs a cubic cell")
+                both = bonds_by_vectors(
+                    crystal, cast("Mapping[tuple[float, float, float], float]", exchange)
+                )
+        elif isinstance(exchange[0], Bond):
+            once = tuple(Bond(*bond) for bond in cast("Sequence[Bond]", exchange))
+            seen = {bond[:3] for bond in once} | {bond.reverse[:3] for bond in once}
+            if len(seen) != 2 * len(once):
+                raise ValueError("each pair of atoms has to be once in the bonds")
+            for bond in once:
+                if len(bond.cell) != crystal.dimension:
+                    raise ValueError(f"the cell of each bond needs {crystal.dimension} numbers")
+                if not (0 <= bond.start < crystal.atoms and 0 <= bond.end < crystal.atoms):
+                    raise ValueError(f"the atoms of the bonds go from 0 to {crystal.atoms - 1}")
+            return once
+        else:
+            both = bonds_by_shells(crystal, cast("Sequence[float]", exchange))
+        return tuple(bond for bond in both if bond[:3] < bond.reverse[:3])
+
+    @cached_property
+    def order(self) -> Order:
+        """How the spins point at zero temperature.
+
+        Examples
+        --------
+        >>> from magmats import cubic
+        >>> Material("model", cubic(), [-1.0]).order.waves
+        ((0.5, 0.5, 0.5),)
+        """
+        dimension, atoms = self.crystal.dimension, self.crystal.atoms
+        if not any(bond.exchange for bond in self.bonds):
+            return Order("none", ((0.0,) * dimension,), np.ones((1, atoms)), 0.0)
+        halves = np.array(list(product((0.0, 0.5), repeat=dimension)))
+        values, vectors = np.linalg.eigh(self._exchange_of_waves(halves).real)
+        best = values.max()
+        easy = self.axial if self.ising else max(self.axial, 1.0) / 3
+        # Twelve parts have all the simple waves, such as the ones of a third and a fourth.
+        parts = np.array(list(product(np.arange(12) / 12, repeat=dimension)))
+        highest = max(
+            np.linalg.eigvalsh(self._exchange_of_waves(some)).max()
+            for some in np.array_split(parts, max(1, len(parts) // 200))
+        )
+        # The constants of first principles have some noise, so equivalent patterns can differ.
+        waves, modes = np.nonzero(values > best - 0.01 * abs(best))
+        amplitudes = np.array([vectors[q, :, m] for q, m in zip(waves, modes, strict=True)])
+        amplitudes *= np.where(amplitudes @ self.moments < -1e-9, -1, 1)[:, None]
+        if len(amplitudes) == 1:
+            amplitudes *= atoms / np.abs(amplitudes).sum()
+        else:
+            amplitudes *= atoms**0.5
+        name = "antiferromagnet"
+        if highest > best + 1e-6 * abs(best):
+            name = "other"
+        elif len(waves) == 1 and not halves[waves[0]].any():
+            net = np.sign(np.round(amplitudes[0], 9)) @ self.moments
+            if np.all(amplitudes > -1e-9):
+                name = "ferromagnet"
+            elif abs(net) > 1e-3 * self.moments.sum():
+                name = "ferrimagnet"
+        return Order(
+            name,
+            tuple(tuple(map(float, halves[q])) for q in waves),
+            amplitudes,
+            float(best * easy / BOLTZMANN),
+        )
+
+    def _exchange_of_waves(self, waves: NDArray[np.float64]) -> NDArray[np.complex128]:
+        """Matrix of the exchange between the atoms of the cell for each wave."""
+        out = np.zeros((len(waves), self.crystal.atoms, self.crystal.atoms), dtype=complex)
+        cells = np.array([bond.cell for bond in self.bonds])
+        phases = np.exp(2j * np.pi * waves @ cells.T)
+        for k, bond in enumerate(self.bonds):
+            out[:, bond.start, bond.end] += bond.exchange * phases[:, k]
+            out[:, bond.end, bond.start] += bond.exchange * phases[:, k].conj()
+        return out
 
     @property
     def mean_field(self) -> float:
         """Curie temperature in kelvin if each spin only sees the mean of the others.
 
-        It is always too high. Far above the transition, the susceptibility of the material
+        It is always too high. In a ferromagnet, the susceptibility far above the transition
         points to this temperature.
         """
-        total = sum(number * value for _, number, value in self.bonds()) / BOLTZMANN
-        easy = max(self.axial, 1.0)
-        return total * (self.axial if self.ising else easy / 3)
+        return self.order.temperature
 
     @property
     def entropy_unit(self) -> float:
@@ -128,26 +280,75 @@ class Material:
         self, shape: Sequence[int]
     ) -> tuple[NDArray[np.int32], NDArray[np.float64], NDArray[np.float64]]:
         """Neighbours, and exchange in kelvin across and along the axis z."""
-        if isinstance(self.exchange, Mapping):
-            side = self.crystal.vectors[0][0]
-            bonds = [
-                (np.array(vector, dtype=float) * side, value)
-                for vector, value in self.exchange.items()
-            ]
-            neighbours, values = neighbour_table(self.crystal, shape, bonds, cubic=True)
-        else:
-            shells = [(distance, value) for distance, _, value in self.bonds()]
-            neighbours, values = neighbour_table(self.crystal, shape, shells, cubic=False)
+        neighbours, values = neighbour_table(self.crystal, shape, self.bonds)
         values = values / BOLTZMANN
         return neighbours, values * (0.0 if self.ising else 1.0), values * self.axial
 
     def scaled(self, factor: float) -> Material:
         """Return the same material with all its energies multiplied by a number."""
+        exchange: Exchange
         if isinstance(self.exchange, Mapping):
-            exchange: Exchange = {key: value * factor for key, value in self.exchange.items()}
+            exchange = cast(
+                "Exchange", {key: value * factor for key, value in self.exchange.items()}
+            )
+        elif isinstance(self.exchange[0], Bond):
+            exchange = [bond._replace(exchange=bond.exchange * factor) for bond in self.bonds]
         else:
-            exchange = [value * factor for value in self.exchange]
-        return replace(self, exchange=exchange, anisotropy=self.anisotropy * factor)
+            exchange = [value * factor for value in cast("Sequence[float]", self.exchange)]
+        if isinstance(self.anisotropy, Mapping):
+            anisotropy: float | Mapping[str, float] = {
+                kind: value * factor for kind, value in self.anisotropy.items()
+            }
+        else:
+            anisotropy = self.anisotropy * factor
+        return replace(self, exchange=exchange, anisotropy=anisotropy)
+
+
+def film(material: Material, cells: int) -> Material:
+    """Cut a film of a material, with free surfaces across the last vector of its cell.
+
+    The exchange near the surfaces is the one of the interior. In a film the spins need an easy
+    axis to order, so give the material an ``anisotropy``.
+
+    Parameters
+    ----------
+    material
+        Material that repeats in three directions.
+    cells
+        Number of cells across the film.
+
+    Examples
+    --------
+    >>> from magmats import cubic
+    >>> thin = film(Material("model", cubic(), [1.0], ising=True), 2)
+    >>> thin.crystal.dimension, thin.crystal.atoms, len(thin.bonds)
+    (2, 2, 5)
+    """
+    crystal = material.crystal
+    if crystal.dimension != 3:
+        raise ValueError("a film needs a material that repeats in three directions")
+    if cells < 1:
+        raise ValueError("a film needs at least one cell")
+    layer = Crystal(crystal.vectors[:2])
+    places = [crystal.places + n * np.array(crystal.vectors[2]) for n in range(cells)]
+    positions = np.concatenate(places) @ np.linalg.inv(layer._frame())
+    bonds = [
+        Bond(
+            bond.start + n * crystal.atoms,
+            bond.end + (n + bond.cell[2]) * crystal.atoms,
+            bond.cell[:2],
+            bond.exchange,
+        )
+        for n in range(cells)
+        for bond in material.bonds
+        if 0 <= n + bond.cell[2] < cells
+    ]
+    return replace(
+        material,
+        name=f"film of {material.name}",
+        crystal=Crystal(layer.vectors, tuple(map(tuple, positions)), crystal.kinds * cells),
+        exchange=bonds,
+    )
 
 
 def _pajda(
@@ -214,3 +415,18 @@ def chromium_triiodide() -> Material:
         "chromium triiodide", honeycomb(6.87), [exchange * spin**2], 3.0, single * spin**2,
         (exchange + axial) / exchange, mass=432.71, atoms=4,
     )  # fmt: skip
+
+
+def yttrium_iron_garnet() -> Material:
+    """Return the ferrimagnet Y3Fe5O12, or YIG, with the constants of Barker and Bauer.
+
+    J. Barker and G. E. W. Bauer, *Physical Review Letters* **117**, 217201 (2016).
+    """
+    joule = 1 / 1.602176634e-22  # meV
+    side = 12.376
+    exchange = {
+        ("a", "d", side * 5**0.5 / 8): -9.60e-21 * joule,
+        ("d", "d", side * 6**0.5 / 8): -3.24e-21 * joule,
+        ("a", "a", side * 3**0.5 / 4): -0.92e-21 * joule,
+    }
+    return Material("yttrium iron garnet", garnet(side), exchange, 5.0, mass=147.59, atoms=4)

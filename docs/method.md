@@ -5,10 +5,24 @@
 Each magnetic atom has a spin, a unit vector $`e_i`$. The energy is
 
 ```math
-E = -\sum_{i<j} J_{ij} \left( e_i^x e_j^x + e_i^y e_j^y + a\, e_i^z e_j^z \right) - K \sum_i (e_i^z)^2 - \mu B \sum_i e_i^z .
+E = -\sum_{i<j} J_{ij} \left( e_i^x e_j^x + e_i^y e_j^y + a\, e_i^z e_j^z \right) - \sum_i K_i (e_i^z)^2 - \sum_i \mu_i B e_i^z .
 ```
 
-The exchange $`J`$ aligns the neighbours, $`K`$ and $`a`$ make the axis z easy or hard, and $`\mu`$ is the moment of an atom in the field $`B`$. Each pair is counted once. Some papers count it twice, or use spins of length $`S`$. Then their constants need a factor, two or $`S^2`$. With `ising=True` the spins only point up or down.
+The exchange $`J`$ aligns the neighbours, $`K`$ and $`a`$ make the axis z easy or hard, and $`\mu`$ is the moment of an atom in the field $`B`$. Each pair is counted once. Some papers count it twice, or use spins of length $`S`$. Then their constants need a factor, two or $`S^2`$. If the constants come from magnons, I use the square of the length of a quantum spin, $`S(S+1)`$, instead of $`S^2`$. This is only an approximation. In BiFeO₃ it makes the temperature 1.4 times higher. With `ising=True` the spins only point up or down.
+
+## Order
+
+At the critical temperature a pattern of spins appears. The program finds it with the theory of mean field. For a wave $`q`$, the exchange between the atoms $`a`$ and $`b`$ of the cell is a matrix,
+
+```math
+J_{ab}(q) = \sum_R J_{ab}(R)\, e^{2 \pi i q \cdot R} ,
+```
+
+where $`R`$ is the cell of the second atom. The pattern is the vector of its largest eigenvalue $`\lambda`$, and the temperature of mean field is $`\lambda / 3k`$ for vectors and $`\lambda / k`$ for Ising spins. In a ferromagnet the wave is zero and all the amplitudes are positive.
+
+The program looks at the waves whose components are 0 and 1/2, where the pattern repeats in one or two cells. If another wave has a larger eigenvalue, such as in a spiral or in a layer of triangles with negative exchange, it says so and does not look for the temperature.
+
+The order $`m`$ is the sum of the spins with the amplitudes of the pattern. Some crystals have several equivalent patterns, such as MnO with four. Then $`m^2`$ is the sum of all.
 
 ## Moves
 
@@ -34,7 +48,7 @@ The cumulant of Binder [6] is
 U = 1 - \frac{\langle m^4 \rangle}{3 \langle m^2 \rangle^2} .
 ```
 
-With order it is 2/3. Without order it goes to 0 for one component and to 4/9 for three. At the Curie temperature it is almost the same for all sizes, so the curves of two blocks cross there. The program
+With order it is 2/3. Without order it goes to $`1 - (n + 2) / 3n`$ for $`n`$ components, which is 0 for one and 4/9 for three. At the Curie temperature it is almost the same for all sizes, so the curves of two blocks cross there. The program
 
 1. scans the small block from 1.1 to 0.1 times the temperature of mean field,
 2. finds the crossing with a block twice as wide in a window of 15 %, which moves if the crossing is not inside,
@@ -81,16 +95,19 @@ Each copy is divided into 8 blocks of steps. The error of a quantity comes from 
 | Iron, cobalt, nickel | ten shells, from first principles | Pajda et al. [7] |
 | Gadolinium | nearest neighbours, for a Curie temperature of 293 K | this package |
 | CrI₃ | nearest neighbours, from first principles | Torelli and Olsen [8] |
+| Yttrium iron garnet | three shells, from magnons | Barker and Bauer [10] |
 
-The constants of [7] count each pair twice, so they are multiplied by two here. The ones of [8] are for spins of length 3/2. A test checks both changes with other numbers of the papers: the temperature of mean field and the gap of the magnons.
+The constants of [7] and the ones of TB2J [11] count each pair twice, so they are multiplied by two here. The ones of [8] are for spins of length 3/2. A test checks both changes with other numbers of the papers: the temperature of mean field and the gap of the magnons.
 
 ## Tests
 
 - Energy, moment and heat capacity of 16 Ising spins against the sum over all the states.
 - Energy of a chain of vectors [9].
+- The same for a chain with two kinds of atoms and opposite spins.
 - Free spins with field and anisotropy against an integral.
+- An antiferromagnet against a ferromagnet, because a rotation of half of the spins changes one into the other.
 - All the moves against each other in a crystal with an easy axis.
-- Curie temperatures of three models.
+- Critical temperatures of four models.
 - Cooling of free spins against the function of Langevin.
 - The error against the spread of 60 simulations.
 - The compiled code against the same code in Python.
@@ -106,3 +123,5 @@ The constants of [7] count each pair twice, so they are multiplied by two here. 
 7. M. Pajda, J. Kudrnovský, I. Turek, V. Drchal and P. Bruno, *Physical Review B* **64**, 174402 (2001).
 8. D. Torelli and T. Olsen, *2D Materials* **6**, 015028 (2018).
 9. M. E. Fisher, *American Journal of Physics* **32**, 343 (1964).
+10. J. Barker and G. E. W. Bauer, *Physical Review Letters* **117**, 217201 (2016).
+11. X. He, N. Helbig, M. J. Verstraete and E. Bousquet, *Computer Physics Communications* **264**, 107938 (2021).

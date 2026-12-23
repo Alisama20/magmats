@@ -2,6 +2,28 @@
 
 The format is the one of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-23
+
+### Added
+
+- Antiferromagnets and ferrimagnets. Each atom of the cell can have its own moment, exchange and anisotropy, and `Material.order` finds how the spins point.
+- `read_tb2j` reads the exchange that TB2J calculates from first principles.
+- `film` cuts a film of a material.
+- `Simulation.order` and `Simulation.sublattices`.
+- Yttrium iron garnet, and the crystal `garnet`.
+- Exchange by kinds of atoms, or with a list of `Bond`.
+- A notebook that also works in the browser.
+
+### Changed
+
+- `Material.bonds` is now a tuple with each pair of atoms. In 0.1.0 it was a method with the shells.
+- `Simulation.steps` has more columns, and its moment is in Bohr magnetons.
+- A layer of vectors without an easy axis gives an error in `curie_temperature`, because it has no Curie temperature.
+
+### Fixed
+
+- A block so small that an atom was its own neighbour gave wrong results. Now it gives an error.
+
 ## [0.1.0] - 2026-12-23
 
 First version as a package. The tag `coursework` has the notebooks of the Ising model that it began with.
@@ -21,4 +43,5 @@ First version as a package. The tag `coursework` has the notebooks of the Ising 
 
 - The English notebook had an error of syntax in the cell of the animation, so it did not run to the end.
 
+[0.2.0]: https://github.com/Alisama20/magmats/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Alisama20/magmats/releases/tag/v0.1.0

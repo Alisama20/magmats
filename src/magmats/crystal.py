@@ -2,14 +2,39 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import permutations, product
+from typing import NamedTuple
 
 import numpy as np
-from numpy.typing import ArrayLike, NDArray
+from numpy.typing import NDArray
 
 _CLOSE = 0.02  # neighbours whose distances differ less than this are in one shell
+
+
+class Bond(NamedTuple):
+    """Exchange between two atoms.
+
+    Attributes
+    ----------
+    start, end
+        Numbers of the atoms in the cell.
+    cell
+        Cell of the second atom, if the first one is in the cell 0.
+    exchange
+        Exchange in meV.
+    """
+
+    start: int
+    end: int
+    cell: tuple[int, ...]
+    exchange: float
+
+    @property
+    def reverse(self) -> Bond:
+        """The same bond from the other end."""
+        return Bond(self.end, self.start, tuple(-n for n in self.cell), self.exchange)
 
 
 @dataclass(frozen=True)
@@ -21,7 +46,10 @@ class Crystal:
     vectors
         Vectors of the cell in angstrom, one in each row. Two rows make a layer, one a chain.
     positions
-        Atoms in the cell, in units of the vectors.
+        Atoms in the cell, in units of the vectors. If there are fewer than three vectors, the
+        other numbers are distances in angstrom from the layer or from the chain.
+    kinds
+        Name of the kind of each atom. By default all are equal.
 
     Examples
     --------
@@ -32,6 +60,7 @@ class Crystal:
 
     vectors: tuple[tuple[float, float, float], ...]
     positions: tuple[tuple[float, ...], ...] = ((0.0, 0.0, 0.0),)
+    kinds: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         vectors = np.atleast_2d(np.asarray(self.vectors, dtype=float))
@@ -40,9 +69,13 @@ class Crystal:
         if np.linalg.matrix_rank(vectors) < len(vectors):
             raise ValueError("the vectors of the cell are not independent")
         positions = np.atleast_2d(np.asarray(self.positions, dtype=float))
-        if positions.shape[1] < len(vectors):
+        if not len(vectors) <= positions.shape[1] <= 3:
             raise ValueError("each position needs one number for each vector of the cell")
-        positions = positions[:, : len(vectors)]
+        positions = np.pad(positions, ((0, 0), (0, 3 - positions.shape[1])))
+        kinds = tuple(self.kinds) or ("",) * len(positions)
+        if len(kinds) != len(positions):
+            raise ValueError("each atom needs a kind")
+        object.__setattr__(self, "kinds", kinds)
         object.__setattr__(self, "vectors", tuple(tuple(map(float, v)) for v in vectors))
         object.__setattr__(self, "positions", tuple(tuple(map(float, p)) for p in positions))
 
@@ -56,19 +89,35 @@ class Crystal:
         """Number of atoms in the cell."""
         return len(self.positions)
 
+    @property
+    def places(self) -> NDArray[np.float64]:
+        """Positions of the atoms of the cell in angstrom."""
+        return np.asarray(np.array(self.positions) @ self._frame())
+
+    def _frame(self) -> NDArray[np.float64]:
+        """Vectors of the cell, and unit vectors across them if they are fewer than three."""
+        vectors = np.array(self.vectors)
+        if len(vectors) == 3:
+            return vectors
+        if len(vectors) == 2:
+            normal = np.cross(*vectors)
+            return np.vstack([vectors, normal / np.linalg.norm(normal)])
+        return np.vstack([vectors, np.linalg.svd(vectors)[2][1:]])
+
     def _bonds(
         self, reach: float
     ) -> list[tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]]:
         """Bonds of each atom up to a distance: cell, atom and vector of the other end."""
-        vectors = np.array(self.vectors)
+        frame, dimension = self._frame(), self.dimension
         positions = np.array(self.positions)
-        heights = 1 / np.linalg.norm(np.linalg.pinv(vectors), axis=0)
+        heights = 1 / np.linalg.norm(np.linalg.inv(frame), axis=0)[:dimension]
         limits = np.ceil(reach / heights).astype(int) + 1
         cells = np.array(list(product(*(range(-n, n + 1) for n in limits))))
         out = []
         for start in positions:
-            ends = cells[:, None, :] + positions[None] - start
-            steps = ends @ vectors
+            steps = (
+                np.pad(cells, ((0, 0), (0, 3 - dimension)))[:, None] + positions - start
+            ) @ frame
             distance = np.linalg.norm(steps, axis=-1)
             cell, atom = np.nonzero((distance > 1e-6) & (distance <= reach * (1 + 1e-9)))
             out.append((cells[cell], atom, steps[cell, atom]))
@@ -115,47 +164,85 @@ def star(vector: Sequence[float]) -> NDArray[np.float64]:
     return np.array(sorted({tuple(value + 0.0 for value in one) for one in found}))
 
 
-def neighbour_table(
-    crystal: Crystal,
-    shape: Sequence[int],
-    bonds: Sequence[tuple[ArrayLike, float]],
-    cubic: bool,
-) -> tuple[NDArray[np.int32], NDArray[np.float64]]:
-    """Neighbours of each atom in a block of cells, and the exchange of each column.
+def bonds_by_shells(crystal: Crystal, exchange: Sequence[float]) -> list[Bond]:
+    """Bonds of the first shells of neighbours, from both ends."""
+    shells = crystal.shells(len(exchange))
+    found = []
+    for start, (cells, ends, steps) in enumerate(crystal._bonds(shells[-1][0] * (1 + _CLOSE))):
+        lengths = np.linalg.norm(steps, axis=1)
+        for (distance, _), value in zip(shells, exchange, strict=True):
+            for k in np.flatnonzero(np.abs(lengths / distance - 1) < _CLOSE):
+                found.append(_bond(start, ends[k], cells[k], value))
+    return found
 
-    ``bonds`` has the distance of a shell, or a vector of a cubic crystal, with its exchange.
-    The ends of the block are joined.
+
+def bonds_by_vectors(
+    crystal: Crystal, exchange: Mapping[tuple[float, float, float], float]
+) -> list[Bond]:
+    """Bonds of a cubic crystal along some vectors and their equivalent ones, from both ends."""
+    side = crystal.vectors[0][0]
+    stars = [(side * star(vector), vector, value) for vector, value in exchange.items()]
+    reach = max(float(np.linalg.norm(group, axis=1).max()) for group, _, _ in stars)
+    found = []
+    for start, (cells, ends, steps) in enumerate(crystal._bonds(reach)):
+        for group, vector, value in stars:
+            gaps = np.abs(steps[:, None] - group[None]).max(axis=-1).min(axis=1)
+            chosen = np.flatnonzero(gaps < 1e-3 * reach)
+            if len(chosen) != len(group):
+                raise ValueError(f"no atoms at {vector!r}")
+            found += [_bond(start, ends[k], cells[k], value) for k in chosen]
+    return found
+
+
+def bonds_by_kinds(
+    crystal: Crystal, exchange: Mapping[tuple[str, str, float], float]
+) -> list[Bond]:
+    """Bonds between two kinds of atoms at some distances, from both ends."""
+    reach = max(distance for _, _, distance in exchange) * (1 + _CLOSE)
+    pairs = crystal._bonds(reach)
+    found: list[Bond] = []
+    for (one, other, distance), value in exchange.items():
+        before = len(found)
+        for start, (cells, ends, steps) in enumerate(pairs):
+            near = np.abs(np.linalg.norm(steps, axis=1) / distance - 1) < _CLOSE
+            for k in np.flatnonzero(near):
+                if {crystal.kinds[start], crystal.kinds[ends[k]]} == {one, other}:
+                    found.append(_bond(start, ends[k], cells[k], value))
+        if len(found) == before:
+            raise ValueError(f"no atoms {one!r} and {other!r} at {distance!r}")
+    return found
+
+
+def _bond(start: int, end: int, cell: NDArray[np.int64], value: float) -> Bond:
+    return Bond(int(start), int(end), tuple(int(n) for n in cell), float(value))
+
+
+def neighbour_table(
+    crystal: Crystal, shape: Sequence[int], bonds: Sequence[Bond]
+) -> tuple[NDArray[np.int32], NDArray[np.float64]]:
+    """Neighbours of each atom in a block of cells whose ends are joined, and their exchange.
+
+    ``bonds`` has each bond from one end. The exchange has a row for each atom of the cell. The
+    atoms with fewer neighbours than others have themselves in the free places, without exchange.
     """
-    if cubic:
-        wanted = [star(np.asarray(vector, dtype=float).tolist()) for vector, _ in bonds]
-        reach = max(float(np.linalg.norm(group, axis=1).max()) for group in wanted)
-    else:
-        reach = max(float(np.asarray(distance)) for distance, _ in bonds) * (1 + _CLOSE)
-    size = np.array(shape)
-    index = np.arange(np.prod(size) * crystal.atoms).reshape(*size, crystal.atoms)
+    size, atoms = np.array(shape), crystal.atoms
+    groups: list[list[Bond]] = [[] for _ in range(atoms)]
+    for bond in bonds:
+        for one in (bond, bond.reverse):
+            groups[one.start].append(one)
+            if one.start == one.end and not np.any(np.array(one.cell) % size):
+                raise ValueError("the block is too small for this exchange")
+    width = max(len(group) for group in groups)
+    index = np.arange(np.prod(size) * atoms).reshape(*size, atoms)
     grid = np.stack(np.meshgrid(*(np.arange(n) for n in size), indexing="ij"), axis=-1)
-    columns, exchange = [], np.empty(0)
-    for cells, atoms, steps in crystal._bonds(reach):
-        parts, values = [], []
-        for number, (what, value) in enumerate(bonds):
-            if cubic:
-                gaps = np.abs(steps[:, None] - wanted[number][None]).max(axis=-1)
-                chosen = np.flatnonzero(gaps.min(axis=1) < 1e-3 * reach)
-                complete = len(chosen) == len(wanted[number])
-            else:
-                chosen = np.flatnonzero(
-                    np.abs(np.linalg.norm(steps, axis=1) / float(np.asarray(what)) - 1) < _CLOSE
-                )
-                complete = len(chosen) > 0
-            if not complete:
-                raise ValueError(f"no atoms at {what!r}")
-            for one in chosen:
-                there = (grid + cells[one]) % size
-                parts.append(index[(*np.moveaxis(there, -1, 0), atoms[one])].ravel())
-                values.append(value)
-        columns.append(np.stack(parts, axis=1))
-        exchange = np.array(values, dtype=float)
-    return np.stack(columns, axis=1).reshape(index.size, -1).astype(np.int32), exchange
+    table = np.repeat(index[..., None], width, axis=-1).astype(np.int32)
+    exchange = np.zeros((atoms, width))
+    for start, group in enumerate(groups):
+        for k, bond in enumerate(group):
+            there = (grid + np.array(bond.cell)) % size
+            table[..., start, k] = index[(*np.moveaxis(there, -1, 0), bond.end)]
+            exchange[start, k] = bond.exchange
+    return table.reshape(-1, width), exchange
 
 
 def chain(a: float = 1.0) -> Crystal:
@@ -200,3 +287,28 @@ def hcp(a: float = 1.0, c: float | None = None) -> Crystal:
         ((a, 0, 0), (-a / 2, a * 3**0.5 / 2, 0), (0, 0, c)),
         ((1 / 3, 2 / 3, 0.25), (2 / 3, 1 / 3, 0.75)),
     )
+
+
+def garnet(a: float = 1.0) -> Crystal:
+    """Return the iron atoms of a garnet, where ``a`` is the side of the cube.
+
+    The cell has eight atoms of the kind ``"a"``, inside octahedra of oxygen, and twelve of the
+    kind ``"d"``, inside tetrahedra.
+
+    Examples
+    --------
+    >>> garnet().kinds.count("a"), garnet().kinds.count("d")
+    (8, 12)
+    """
+    corners = np.array(list(product((0, 0.5), repeat=3)))
+    octahedra = np.concatenate([corners, corners + 0.25])
+    line = [(3, 0, 2), (3, 4, 6), (5, 0, 6), (5, 4, 2), (7, 0, 2), (7, 4, 6), (1, 0, 6), (1, 4, 2)]
+    tetrahedra = np.concatenate([np.roll(np.array(line) / 8, k, axis=1) for k in range(3)])
+    # The cube has two cells of the crystal, so half of these atoms are repeated.
+    cell = np.array([[-1, 1, 1], [1, -1, 1], [1, 1, -1]]) / 2
+    kinds, positions = [], []
+    for kind, atoms in (("a", octahedra), ("d", tetrahedra)):
+        inside = np.unique(np.round(atoms @ np.linalg.inv(cell) * 8).astype(int) % 8, axis=0) / 8
+        kinds += [kind] * len(inside)
+        positions += inside.tolist()
+    return Crystal(tuple(map(tuple, a * cell)), tuple(map(tuple, positions)), tuple(kinds))

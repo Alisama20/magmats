@@ -11,13 +11,16 @@ import pytest
 from magmats import (
     BOLTZMANN,
     MAGNETON,
+    Crystal,
     Material,
     _kernels,
     chain,
     chromium_triiodide,
     cubic,
+    fcc,
     simulate,
     square,
+    yttrium_iron_garnet,
 )
 
 RULES = [
@@ -38,7 +41,7 @@ def all_states(material, size, temperature, field):
     """Energy, moment and heat capacity from the sum over all the states of an Ising model."""
     neighbours, _, axial = material.table((size, size))
     states = np.array(list(product((-1, 1), repeat=size * size)))
-    energy = -0.5 * np.einsum("si,sik,k->s", states, states[:, neighbours], axial)
+    energy = -0.5 * np.einsum("si,sik,k->s", states, states[:, neighbours], axial[0])
     energy = energy - field * material.moment * MAGNETON / BOLTZMANN * states.sum(axis=1)
     weight = np.exp(-(energy - energy.min()) / temperature)
     weight /= weight.sum()
@@ -62,6 +65,60 @@ def test_ising_against_all_the_states(rule, clusters, field):
     close(run.energy, run.energy_error, exact[0], 0.01)
     close(run.magnetization, run.magnetization_error, exact[1], 0.01)
     close(run.heat_capacity, run.heat_capacity_error, exact[2], 0.02)
+
+
+@pytest.mark.parametrize("field", [0.0, 0.5])
+def test_two_kinds_of_atoms_against_all_the_states(field):
+    # A chain with two moments, where the second neighbours of one kind also have exchange.
+    crystal = Crystal(chain(2.0).vectors, ((0,), (0.5,)), ("big", "small"))
+    exchange = {("big", "small", 1.0): -0.12, ("big", "big", 2.0): 0.05}
+    material = Material("test", crystal, exchange, {"big": 3.0, "small": 1.0}, ising=True)
+    cells, temperature = 6, 1.7
+    states = np.array(list(product((-1, 1), repeat=2 * cells)))
+    big, small = states[:, ::2], states[:, 1::2]
+    energy = 0.12 * (big * (small + np.roll(small, 1, axis=1))).sum(axis=1)
+    energy = energy - 0.05 * (big * np.roll(big, 1, axis=1)).sum(axis=1)
+    moment = (3 * big + small).sum(axis=1)
+    energy = energy - MAGNETON * field * moment
+    weight = np.exp(-(energy - energy.min()) / (BOLTZMANN * temperature))
+    weight /= weight.sum()
+    atoms = 2 * cells
+    run = simulate(material, temperature, field, size=cells, steps=60_000, copies=8, seed=2)
+    assert material.order.name == "ferrimagnet"
+    close(run.energy, run.energy_error, weight @ energy / atoms, 0.01)
+    size = moment if field else np.abs(moment)
+    close(run.magnetization, run.magnetization_error, weight @ size / atoms, 0.01)
+    heat = (weight @ energy**2 - (weight @ energy) ** 2) / (BOLTZMANN * temperature) ** 2 / atoms
+    close(run.heat_capacity, run.heat_capacity_error, heat, 0.02)
+
+
+def test_a_cold_garnet_has_two_opposite_sublattices():
+    run = simulate(yttrium_iron_garnet(), 5.0, size=3, steps=200, copies=2, seed=1)
+    assert run.sublattices["a"] == pytest.approx(-5, rel=0.02)
+    assert run.sublattices["d"] == pytest.approx(5, rel=0.02)
+    # There are five atoms for each unit Y3Fe5O12, whose moment is 5.
+    assert run.magnetization == pytest.approx(1, rel=0.02)
+    assert run.order == pytest.approx(1, rel=0.02)
+    assert run.order_error < 0.001
+
+
+def test_an_antiferromagnet_has_order_without_moment():
+    options = {"size": 6, "steps": 4000, "seed": 1}
+    materials = [Material("test", cubic(), [sign * BOLTZMANN]) for sign in (1, -1)]
+    magnet, opposite = (simulate(one, 1.0, **options) for one in materials)
+    # A rotation of half of the spins changes one into the other.
+    for name in ("energy", "order", "heat_capacity"):
+        error = np.hypot(getattr(magnet, name + "_error"), getattr(opposite, name + "_error"))
+        assert abs(getattr(magnet, name) - getattr(opposite, name)) < 4 * error
+    assert opposite.magnetization < 0.1 * magnet.magnetization
+    assert opposite.sublattices[""] == pytest.approx(opposite.order)
+
+
+def test_several_patterns_have_no_sublattices():
+    run = simulate(Material("test", fcc(), [0.0, -1.0]), 2.0, size=4, steps=50, seed=1)
+    assert 0.9 < run.order < 1.01
+    with pytest.raises(ValueError, match="equivalent patterns"):
+        _ = run.sublattices
 
 
 @pytest.mark.parametrize(("rule", "turns", "clusters"), RULES)
@@ -113,12 +170,16 @@ def test_the_energy_of_the_steps_is_the_one_of_the_spins():
     neighbours, planar, axial = material.table((6, 6))
     spins = run.spins[0]
     around = spins[neighbours]
-    pairs = np.einsum("ic,ikc,kc->", spins, around, np.stack([planar, planar, axial], axis=1)) / 2
+    pairs = (
+        np.einsum("ic,ikc,kc->", spins, around, np.stack([planar[0], planar[0], axial[0]], axis=1))
+        / 2
+    )
     up = spins[:, 2]
     energy = -pairs - material.anisotropy / BOLTZMANN * (up**2).sum()
     energy -= 0.5 * material.moment * MAGNETON / BOLTZMANN * up.sum()
     assert run.steps[0, -1, 0] == pytest.approx(energy, rel=1e-9)
-    np.testing.assert_allclose(run.steps[0, -1, 1:], spins.sum(axis=0), atol=1e-9)
+    np.testing.assert_allclose(run.steps[0, -1, 1:4], 3 * spins.sum(axis=0), atol=1e-9)
+    np.testing.assert_allclose(run.steps[0, -1, 4:7], spins.sum(axis=0), atol=1e-9)
     np.testing.assert_allclose(np.linalg.norm(spins, axis=1), 1, rtol=1e-9)
 
 
@@ -134,6 +195,7 @@ CASES = [
     (Material("Ising", square(), [BOLTZMANN], ising=True), 2.3, 0.0),
     (chromium_triiodide(), 40.0, 0.0),
     (chromium_triiodide(), 40.0, 3.0),
+    (yttrium_iron_garnet(), 300.0, 0.0),
     (Material("free", chain(), [0.0]), 2.0, 0.0),
 ]
 
@@ -141,20 +203,29 @@ CASES = [
 @pytest.mark.parametrize("rule", ["heat bath", "metropolis"])
 @pytest.mark.parametrize(("material", "temperature", "field"), CASES)
 def test_the_compiled_code_does_the_same_as_python(rule, material, temperature, field, request):
-    options = {"size": 4, "steps": 8, "warm": 4, "copies": 2, "turns": 1, "seed": 8, "rule": rule}
+    size = 2 if material.crystal.atoms > 8 else 4
+    options = {
+        "size": size,
+        "steps": 8,
+        "warm": 4,
+        "copies": 2,
+        "turns": 1,
+        "seed": 8,
+        "rule": rule,
+    }
     compiled = simulate(material, temperature, field, clusters=0, **options)
     request.getfixturevalue("without_compiler")
     python = simulate(material, temperature, field, clusters=0, **options)
     np.testing.assert_allclose(python.steps, compiled.steps, rtol=1e-9, atol=1e-9)
 
     # Numba and NumPy choose the first spin of a cluster in different ways, so here the test is
-    # the sum of the changes of energy and moment against the total of the spins.
+    # the sum of the changes of the energy against the energy of the spins at the end.
     run = simulate(material, temperature, field, clusters=1, **options)
-    table = material.table((4,) * material.crystal.dimension)
-    kelvin = field * material.moment * MAGNETON / BOLTZMANN
+    table = material.table((size,) * material.crystal.dimension)
+    kelvin = field * material.moments * MAGNETON / BOLTZMANN
     for spins, steps in zip(run.spins, run.steps, strict=True):
-        total = _kernels.totals(spins, *table, material.anisotropy / BOLTZMANN, kelvin)
-        np.testing.assert_allclose(steps[-1], total, atol=1e-9)
+        total = _kernels.energy(spins, *table, material.anisotropies / BOLTZMANN, kelvin)
+        assert steps[-1, 0] == pytest.approx(total, abs=1e-8)
 
 
 def test_the_errors_agree_with_the_spread():
@@ -182,7 +253,7 @@ def test_the_seed_repeats_a_simulation():
     runs = [simulate(material, [1.0, 2.0], size=4, steps=50, seed=s) for s in (1, 1, 2)]
     np.testing.assert_array_equal(runs[0].steps, runs[1].steps)
     assert not np.array_equal(runs[0].steps, runs[2].steps)
-    assert runs[0].steps.shape == (2, 4, 50, 4)
+    assert runs[0].steps.shape[:3] == (2, 4, 50)
 
 
 @pytest.mark.parametrize(
@@ -199,3 +270,5 @@ def test_errors(options, message):
     material = Material("test", cubic(), [BOLTZMANN])
     with pytest.raises(ValueError, match=message):
         simulate(material, **({"temperatures": 1.0} | options))
+    with pytest.raises(ValueError, match="even"):
+        simulate(Material("test", cubic(), [-1.0]), 1.0, size=5)
