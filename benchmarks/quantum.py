@@ -1,7 +1,7 @@
-"""Compare the quantum spin waves and the real temperatures with measurements.
+"""Compare the quantum critical temperatures, the spin waves and the real temperatures.
 
-Run ``python benchmarks/quantum.py``, or give the names of some parts. All of them take about six
-minutes with ten threads.
+Run ``python benchmarks/quantum.py``, or give the names of some parts. All of them take about
+fifteen minutes with fifteen threads.
 """
 
 import sys
@@ -13,7 +13,9 @@ from magmats import (
     BOLTZMANN,
     Crystal,
     Material,
+    bcc,
     cobalt,
+    cubic,
     curie_temperature,
     fcc,
     gadolinium,
@@ -24,6 +26,15 @@ from magmats import (
     simulate,
     yttrium_iron_garnet,
 )
+
+# Critical temperatures in units of J S (S + 1), from table 6 of Oitmaa and Zheng. They are for
+# ferromagnets and antiferromagnets with spins of 1/2, 1 and 3/2.
+SERIES = {
+    ("simple cubic", 1): (1.119, 1.2994, 1.37),
+    ("simple cubic", -1): (1.259, 1.3676, 1.404),
+    ("body-centred cubic", 1): (1.6803, 1.894, 1.97),
+    ("body-centred cubic", -1): (1.8350, 1.967, 2.009),
+}
 
 # Magnetization of EuO and EuS from neutrons, read from figure 2 of Kolokolov, L'vov and Pomyalov.
 EUROPIUM = {
@@ -39,7 +50,7 @@ EUROPIUM = {
 
 
 def europium(name):
-    """EuO or EuS, with spins of 7/2 and the constants of Passell, Dietrich and Als-Nielsen."""
+    """EuO or EuS, with spins of 7/2 and the constants of El Mendili and Zhitomirsky."""
     side, exchange = {"EuO": (5.14, (1.25, 0.25)), "EuS": (5.97, (0.442, -0.2))}[name]
     return Material(name, fcc(side), [BOLTZMANN * value * 3.5**2 for value in exchange], 7.0)
 
@@ -50,8 +61,7 @@ def manganese_fluoride():
         ((4.873, 0, 0), (0, 4.873, 0), (0, 0, 3.31)), ((0, 0, 0), (0.5, 0.5, 0.5)), ("Mn", "Mn")
     )
     exchange = [2.5**2 * value for value in (0.0677, -0.3022, 0.0044)]
-    # The gap of the waves gives (2 S - 1) D, and the classical anisotropy is D (S (S + 1) - 3/4).
-    single = 0.0189 * 2.5 / 2 * (2.5 * 3.5 - 0.75) / (2.5 * 3.5)
+    single = 0.0189 * 2.5 / 2  # the gap of the waves gives (2 S - 1) D
     return Material("MnF2", crystal, exchange, 5.0, single * 2.5**2)
 
 
@@ -64,6 +74,29 @@ def oxide(name):
     return Material(name, fcc(side), [spin**2 * value for value in exchange], 2 * spin)
 
 
+def models():
+    """Critical temperature of quantum spins against series of high temperature.
+
+    With one exchange the change is a number over S (S + 1), so a simulation gives all the spins.
+    """
+    for (name, sign), known in SERIES.items():
+        crystal = cubic() if name == "simple cubic" else bcc()
+        material = Material(name, crystal, [sign * BOLTZMANN], 1.0)
+        found = curie_temperature(material, spin=0.5, seed=1)
+        classical = found.classical / 3
+        number = 0.75 * (found.classical / found.temperature - 1)
+        noise = 0.75 * found.error / found.temperature
+        print(f"{name}, exchange {sign:+d}: classical {classical:.4f}, change {number:.3f}")
+        for spin, value in zip((0.5, 1.0, 1.5), known, strict=True):
+            square = spin * (spin + 1)
+            result = classical / (1 + number / square)
+            print(
+                f"   spin {spin}: {result:.4f} +- {result * noise / square:.4f}   series {value}"
+                f"   difference {100 * (result / value - 1):+.1f} %",
+                flush=True,
+            )
+
+
 def temperatures():
     """Critical temperature of insulators with constants from neutrons."""
     for material, other, measured in (
@@ -73,12 +106,12 @@ def temperatures():
         (oxide("MnO"), "114", "120"),
         (oxide("NiO"), "620", "525"),
     ):
-        found = curie_temperature(material, steps=1500, seed=1)
-        ratio = 1 + 2 / material.moment
+        found = curie_temperature(material, steps=1500, seed=1, spin=material.moment / 2)
         print(
-            f"{material.name}: {found.temperature:.2f} K, and with S(S + 1)"
-            f" {ratio * found.temperature:.2f} +- {ratio * found.error:.2f} K"
-            f"   other simulation {other} K   measured {measured} K"
+            f"{material.name}: {found.temperature:.2f} +- {found.error:.2f} K, and without the"
+            f" quantum change {found.classical:.2f} K   other simulation {other} K   measured"
+            f" {measured} K",
+            flush=True,
         )
 
 
@@ -141,7 +174,7 @@ def waves():
         print(f"{material.name}: stiffness {value:.0f} meV A^2   other calculation {other}")
 
 
-PARTS = {f.__name__: f for f in (temperatures, europiums, metals, waves)}
+PARTS = {f.__name__: f for f in (models, temperatures, europiums, metals, waves)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or PARTS:

@@ -10,10 +10,12 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from . import _kernels
+from .dipoles import DIPOLE, lattice_sums
 from .material import BOLTZMANN, MAGNETON, Material
 
 Array = NDArray[np.float64]
 _BLOCKS = 8
+_COMPONENTS = ((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2))
 
 
 @dataclass(frozen=True)
@@ -211,6 +213,11 @@ def _weights(material: Material, shape: tuple[int, ...]) -> Array:
 
 def _moments(steps: Array, material: Material, atoms: int) -> Array:
     """Averages over the steps that all the results need, for each atom."""
+    return np.asarray(_each_step(steps, material, atoms).mean(axis=-2))
+
+
+def _each_step(steps: Array, material: Material, atoms: int) -> Array:
+    """Return the quantities whose averages give all the results, for each step."""
     energy, sums = steps[..., 0] / atoms, steps[..., 1:] / atoms
     sums = sums.reshape(*sums.shape[:-1], -1, 3)
     count, spiral = len(material.order.waves), material.order.name == "spiral"
@@ -226,7 +233,7 @@ def _moments(steps: Array, material: Material, atoms: int) -> Array:
     if kinds.shape[-2]:
         direction = patterns[..., 0, :] / np.maximum(size, 1e-300)[..., None]
         parts += list(np.moveaxis((kinds * direction[..., None, :]).sum(axis=-1), -1, 0))
-    return np.stack([part.mean(axis=-1) for part in parts], axis=-1)
+    return np.stack(parts, axis=-1)
 
 
 def _binder(m: Array) -> Array:
@@ -250,6 +257,39 @@ def _shape(material: Material, size: int | Sequence[int], *, turns: bool = True)
     elif np.any(np.array(material.order.waves) @ np.diag(shape) % 1):
         raise ValueError(f"the size has to be even for the waves {material.order.waves}")
     return shape
+
+
+def _forces(
+    material: Material, shape: tuple[int, ...]
+) -> tuple[NDArray[np.int32], Array, Array, Array, Array, Array]:
+    """All that acts between the spins of a block, in kelvin, as the compiled code needs it."""
+    neighbours, planar, axial, twist = material.table(shape)
+    atoms = material.crystal.atoms
+    single = np.zeros((atoms, 6))
+    single[:, 2] = material.anisotropies / BOLTZMANN
+    if not material.dipoles:
+        return neighbours, planar, axial, twist, np.zeros((atoms, 0, 0, 6, 0)), single
+    frame, places = np.array(material.crystal.vectors), material.crystal.places
+    cells = _cells(shape)
+    # Each step goes to the closest copy, where the sums are fast.
+    cells = np.where(2 * cells > np.array(shape), cells - shape, cells)
+    between = (places[None] - places[:, None])[:, None]
+    steps = (cells @ frame)[None, :, None] + between
+    sums = lattice_sums(np.array(shape)[:, None] * frame, steps.reshape(-1, 3))[0].real
+    scale = DIPOLE / BOLTZMANN * np.outer(material.moments, material.moments)
+    tensors = sums.reshape(atoms, len(cells), atoms, 3, 3) * scale[:, None, :, None, None]
+    parts = np.stack([tensors[..., a, b] for a, b in _COMPONENTS], axis=2)
+    for atom in range(atoms):
+        # The force of a dipole on itself, through its copies, is an energy of only one spin.
+        single[atom] += parts[atom, 0, :, atom] / 2
+        parts[atom, 0, :, atom] = 0
+    high, wide, deep = (1,) * (3 - len(shape)) + shape
+    table = parts.reshape(atoms, high, wide, deep, 6, atoms)
+    table = np.concatenate([table, table], axis=1)
+    table = np.concatenate([table, table], axis=2)
+    table = np.concatenate([table, table], axis=3)
+    table = table.transpose(0, 1, 2, 4, 3, 5).reshape(atoms, 2 * high, 2 * wide, 6, -1)
+    return neighbours, planar, axial, twist, np.ascontiguousarray(table), single
 
 
 def _unit(spins: ArrayLike) -> Array:
@@ -304,7 +344,7 @@ def simulate(
     clusters
         Part of the block that clusters of Wolff turn in each step, if there is no field. By
         default it is half, but zero if each atom has more than 30 neighbours, because then the
-        clusters are slow. With Dzyaloshinskii-Moriya exchange there are no clusters.
+        clusters are slow. With Dzyaloshinskii-Moriya exchange or dipoles there are no clusters.
     start
         Spins of the first step, such as ``spins`` of another simulation. By default they have
         the order of the material.
@@ -329,33 +369,47 @@ def simulate(
         raise ValueError(f"steps has to be at least {_BLOCKS}, and the others positive")
     if rule not in ("heat bath", "metropolis"):
         raise ValueError("rule has to be 'heat bath' or 'metropolis'")
-    if clusters and material.twisted:
-        raise ValueError("there are no clusters with Dzyaloshinskii-Moriya exchange")
-    warm = steps // 3 if warm is None else warm
-    neighbours, planar, axial, twist = material.table(shape)
-    atoms = len(neighbours)
+    if clusters and (material.twisted or material.dipoles):
+        raise ValueError("there are no clusters with Dzyaloshinskii-Moriya exchange or dipoles")
+    first = None if start is None else _unit(start)
+    series, spins = _run(
+        material, kelvin, tesla, shape, steps, steps // 3 if warm is None else warm, copies, rule,
+        turns, clusters, first, seed,
+    )  # fmt: skip
+    return Simulation(material, np.array(kelvin), np.array(tesla), spins.shape[-2], series, spins)
+
+
+def _run(
+    material: Material, kelvin: Array, tesla: Array, shape: tuple[int, ...], steps: int, warm: int,
+    copies: int, rule: str = "heat bath", turns: int | None = None, clusters: float | None = None,
+    start: Array | None = None, seed: int | None = None, roots: Array | None = None,
+) -> tuple[Array, Array]:  # fmt: skip
+    """Energy and sums of each copy and step, and the spins at the end.
+
+    ``roots`` is the inverse of the length of the quantum spin of each atom. With them there is
+    one more column, the quantum change of the weight of the state.
+    """
+    forces = _forces(material, shape)
+    atoms = len(forces[0])
     if clusters is None:
-        clusters = 0.5 if neighbours.shape[1] <= 30 and not material.twisted else 0.0
+        slow = forces[0].shape[1] > 30 or material.twisted or material.dipoles
+        clusters = 0.0 if slow else 0.5
     if turns is None:
         turns = 1 if clusters else 3
+    if roots is None:
+        roots = np.empty(0)
     weights = _weights(material, shape)
     count = kelvin.size * copies
-    first = _first_spins(material, shape) if start is None else _unit(start)
+    first = _first_spins(material, shape) if start is None else start
     spins = np.broadcast_to(first, (*kelvin.shape, copies, atoms, 3)).reshape(count, atoms, 3)
     spins = np.array(spins)
-    series = np.empty((count, steps, 1 + 3 * len(weights)))
+    series = np.empty((count, steps, 1 + 3 * len(weights) + bool(len(roots))))
     seeds = np.random.SeedSequence(seed).generate_state(count).astype(np.int64)
     _kernels.run(
-        spins, neighbours, planar, axial, twist, material.anisotropies / BOLTZMANN,
-        material.moments * MAGNETON / BOLTZMANN, np.repeat(tesla.ravel(), copies),
+        spins, *forces, material.moments * MAGNETON / BOLTZMANN, np.repeat(tesla.ravel(), copies),
         np.repeat(kelvin.ravel(), copies), material.ising, int(rule == "metropolis"), turns,
-        float(clusters), warm, steps, seeds, weights, series,
+        float(clusters), warm, steps, seeds, weights, roots, material.anisotropies / BOLTZMANN,
+        series,
     )  # fmt: skip
-    return Simulation(
-        material,
-        np.array(kelvin),
-        np.array(tesla),
-        atoms,
-        series.reshape(*kelvin.shape, copies, steps, -1),
-        spins.reshape(*kelvin.shape, copies, atoms, 3),
-    )
+    shaped = (*kelvin.shape, copies)
+    return series.reshape(*shaped, steps, -1), spins.reshape(*shaped, atoms, 3)

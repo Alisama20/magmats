@@ -4,6 +4,12 @@ The energy is in kelvin, and each spin is a unit vector. An Ising spin has only 
 The atoms of a cell are together, so the atom ``i`` of the block is the atom ``i % cell`` of its
 cell. The exchange, the anisotropy and the field have one row for each atom of the cell. ``twist``
 has the Dzyaloshinskii-Moriya vectors, or no columns if there are none.
+
+``single`` has the energy of each spin on its own, as the components xx, yy, zz, xy, xz and yz of a
+tensor: the anisotropy, and the force between a dipole and its copies. ``dipoles`` has the same six
+components for each pair of atoms. Its axes are the first atom, the cells between both in the first
+two directions, the component, and the cells in the last direction with their atoms. It is empty
+without the force between dipoles.
 """
 
 import numpy as np
@@ -11,7 +17,7 @@ from numba import njit, prange
 
 
 @njit(cache=True)
-def _local_field(spins, i, c, neighbours, planar, axial, twist, field):
+def _local_field(spins, rows, i, c, neighbours, planar, axial, twist, dipoles, field):
     """Field on a spin, the atom ``c`` of its cell, from its neighbours and from outside."""
     x = y = 0.0
     z = field[c]
@@ -26,7 +32,56 @@ def _local_field(spins, i, c, neighbours, planar, axial, twist, field):
         x += spins[j, 1] * dz - spins[j, 2] * dy
         y += spins[j, 2] * dx - spins[j, 0] * dz
         z += spins[j, 0] * dy - spins[j, 1] * dx
+    if dipoles.shape[1]:
+        dx, dy, dz = _dipole_field(rows, i, c, dipoles)
+        x, y, z = x + dx, y + dy, z + dz
     return x, y, z
+
+
+@njit(cache=True, fastmath=True)
+def _dipole_field(rows, i, c, dipoles):
+    """Field on a spin from the dipoles of all the block."""
+    high, wide, long = dipoles.shape[1] // 2, dipoles.shape[2] // 2, dipoles.shape[4] // 2
+    deep = long // len(dipoles)
+    home = i // len(dipoles)
+    row, column, place = home // deep // wide, home // deep % wide, home % deep
+    start = (deep - place) * len(dipoles)
+    end = start + long
+    x = y = z = 0.0
+    for a in range(high):
+        for b in range(wide):
+            part = dipoles[c, a - row + high, b - column + wide]
+            xx, yy, zz = part[0, start:end], part[1, start:end], part[2, start:end]
+            xy, xz, yz = part[3, start:end], part[4, start:end], part[5, start:end]
+            first = (a * wide + b) * long
+            sx, sy = rows[0, first : first + long], rows[1, first : first + long]
+            sz = rows[2, first : first + long]
+            for k in range(long):
+                x += xx[k] * sx[k] + xy[k] * sy[k] + xz[k] * sz[k]
+                y += xy[k] * sx[k] + yy[k] * sy[k] + yz[k] * sz[k]
+                z += xz[k] * sx[k] + yz[k] * sy[k] + zz[k] * sz[k]
+    return x, y, z
+
+
+@njit(cache=True)
+def _rows(spins, dipoles):
+    """Copy of the spins with one row for each component, which is faster for the dipoles."""
+    return spins.T.copy() if dipoles.shape[1] else np.empty((3, 0))
+
+
+@njit(cache=True)
+def _turn(spins, rows, i, x, y, z):
+    """Give a new direction to a spin, also in the copy."""
+    spins[i, 0], spins[i, 1], spins[i, 2] = x, y, z
+    if rows.shape[1]:
+        rows[0, i], rows[1, i], rows[2, i] = x, y, z
+
+
+@njit(cache=True)
+def _own(single, c, x, y, z):
+    """Part of the energy of a spin that is only its own, with the opposite sign."""
+    xx, yy, zz, xy, xz, yz = single[c]
+    return xx * x * x + yy * y * y + zz * z * z + 2 * (xy * x * y + xz * x * z + yz * y * z)
 
 
 @njit(cache=True)
@@ -41,18 +96,18 @@ def _random_direction(ising, uniaxial):
 
 
 @njit(cache=True)
-def _heat_bath(spins, neighbours, planar, axial, twist, anisotropy, field, beta, ising):
+def _heat_bath(spins, rows, neighbours, planar, axial, twist, dipoles, single, field, beta, ising):
     """Give each spin a new direction with its probability at this temperature."""
     change = 0.0
     c = -1
     for i in range(len(spins)):
         c = c + 1 if c + 1 < len(planar) else 0
-        x, y, z = _local_field(spins, i, c, neighbours, planar, axial, twist, field)
+        x, y, z = _local_field(spins, rows, i, c, neighbours, planar, axial, twist, dipoles, field)
         sx, sy, sz = spins[i]
         if ising:
             new = 1.0 if np.random.random() * (1 + np.exp(-2 * beta * z)) < 1 else -1.0
             change -= z * (new - sz)
-            spins[i, 2] = new
+            _turn(spins, rows, i, 0.0, 0.0, new)
             continue
         size = np.sqrt(x * x + y * y + z * z)
         a = beta * size
@@ -75,55 +130,55 @@ def _heat_bath(spins, neighbours, planar, axial, twist, anisotropy, field, beta,
             ux, uy = 1.0, 0.0
         vx, vy, vz = -ez * uy, ez * ux, ex * uy - ey * ux
         nx, ny, nz = w * ex + p * ux + q * vx, w * ey + p * uy + q * vy, w * ez + q * vz
-        crystal = -anisotropy[c] * (nz * nz - sz * sz)
+        crystal = _own(single, c, sx, sy, sz) - _own(single, c, nx, ny, nz)
         if crystal > 0 and np.random.random() >= np.exp(-beta * crystal):
             continue
         change += crystal - x * (nx - sx) - y * (ny - sy) - z * (nz - sz)
-        spins[i, 0], spins[i, 1], spins[i, 2] = nx, ny, nz
+        _turn(spins, rows, i, nx, ny, nz)
     return change
 
 
 @njit(cache=True)
-def _metropolis(spins, neighbours, planar, axial, twist, anisotropy, field, beta, ising):
+def _metropolis(spins, rows, neighbours, planar, axial, twist, dipoles, single, field, beta, ising):
     """Propose a new direction for each spin, and accept it with the rule of Metropolis."""
     change = 0.0
     c = -1
     for i in range(len(spins)):
         c = c + 1 if c + 1 < len(planar) else 0
-        x, y, z = _local_field(spins, i, c, neighbours, planar, axial, twist, field)
+        x, y, z = _local_field(spins, rows, i, c, neighbours, planar, axial, twist, dipoles, field)
         sx, sy, sz = spins[i]
         if ising:
             nx, ny, nz = 0.0, 0.0, -sz
         else:
             nx, ny, nz = _random_direction(False, False)
-        cost = -anisotropy[c] * (nz * nz - sz * sz)
+        cost = _own(single, c, sx, sy, sz) - _own(single, c, nx, ny, nz)
         cost -= x * (nx - sx) + y * (ny - sy) + z * (nz - sz)
         if cost > 0 and np.random.random() >= np.exp(-beta * cost):
             continue
         change += cost
-        spins[i, 0], spins[i, 1], spins[i, 2] = nx, ny, nz
+        _turn(spins, rows, i, nx, ny, nz)
     return change
 
 
 @njit(cache=True)
-def _reflect(spins, neighbours, planar, axial, twist, anisotropy, field, beta):
+def _reflect(spins, rows, neighbours, planar, axial, twist, dipoles, single, field, beta):
     """Turn each spin half a circle around its field, which costs no exchange energy."""
     change = 0.0
     c = -1
     for i in range(len(spins)):
         c = c + 1 if c + 1 < len(planar) else 0
-        x, y, z = _local_field(spins, i, c, neighbours, planar, axial, twist, field)
+        x, y, z = _local_field(spins, rows, i, c, neighbours, planar, axial, twist, dipoles, field)
         size = x * x + y * y + z * z
         if size < 1e-12:
             continue
         sx, sy, sz = spins[i]
         w = 2 * (x * sx + y * sy + z * sz) / size
         nx, ny, nz = w * x - sx, w * y - sy, w * z - sz
-        crystal = -anisotropy[c] * (nz * nz - sz * sz)
+        crystal = _own(single, c, sx, sy, sz) - _own(single, c, nx, ny, nz)
         if crystal > 0 and np.random.random() >= np.exp(-beta * crystal):
             continue
         change += crystal
-        spins[i, 0], spins[i, 1], spins[i, 2] = nx, ny, nz
+        _turn(spins, rows, i, nx, ny, nz)
     return change
 
 
@@ -167,38 +222,41 @@ def _cluster(spins, neighbours, planar, axial, beta, ising, uniaxial, stack, tur
 
 
 @njit(cache=True)
-def energy(spins, neighbours, planar, axial, twist, anisotropy, field):
+def energy(spins, neighbours, planar, axial, twist, dipoles, single, field):
     """Energy of all the spins."""
     out = 0.0
     outside = np.zeros(len(field))
+    rows = _rows(spins, dipoles)
     for i in range(len(spins)):
         c = i % len(planar)
-        x, y, z = _local_field(spins, i, c, neighbours, planar, axial, twist, outside)
+        x, y, z = _local_field(
+            spins, rows, i, c, neighbours, planar, axial, twist, dipoles, outside
+        )
         sx, sy, sz = spins[i]
-        out -= 0.5 * (x * sx + y * sy + z * sz) + field[c] * sz + anisotropy[c] * sz * sz
+        out -= 0.5 * (x * sx + y * sy + z * sz) + field[c] * sz + _own(single, c, sx, sy, sz)
     return out
 
 
 @njit(cache=True)
-def _align(spins, neighbours, planar, axial, twist, anisotropy, field, ising):
+def _align(spins, rows, neighbours, planar, axial, twist, dipoles, single, low, field, ising):
     """Turn each spin to its field, and a bit more. It gives the largest change of a spin."""
     most = 0.0
     c = -1
     for i in range(len(spins)):
         c = c + 1 if c + 1 < len(planar) else 0
-        x, y, z = _local_field(spins, i, c, neighbours, planar, axial, twist, field)
+        x, y, z = _local_field(spins, rows, i, c, neighbours, planar, axial, twist, dipoles, field)
         sx, sy, sz = spins[i]
         if ising:
             new = np.sign(z) if z else sz
             most = max(most, abs(new - sz))
-            spins[i, 2] = new
+            _turn(spins, rows, i, 0.0, 0.0, new)
             continue
-        # The part of the crystal, written so that a step never raises the energy.
-        if anisotropy[c] > 0:
-            z += 2 * anisotropy[c] * sz
-        else:
-            x -= 2 * anisotropy[c] * sx
-            y -= 2 * anisotropy[c] * sy
+        # The part of the spin on its own. Without the lowest value of its tensor, a step never
+        # raises the energy.
+        xx, yy, zz, xy, xz, yz = single[c]
+        x += 2 * ((xx - low[c]) * sx + xy * sy + xz * sz)
+        y += 2 * (xy * sx + (yy - low[c]) * sy + yz * sz)
+        z += 2 * (xz * sx + yz * sy + (zz - low[c]) * sz)
         size = np.sqrt(x * x + y * y + z * z)
         if size < 1e-12:
             continue
@@ -206,30 +264,33 @@ def _align(spins, neighbours, planar, axial, twist, anisotropy, field, ising):
         size = np.sqrt(x * x + y * y + z * z)
         x, y, z = x / size, y / size, z / size
         most = max(most, abs(x - sx), abs(y - sy), abs(z - sz))
-        spins[i, 0], spins[i, 1], spins[i, 2] = x, y, z
+        _turn(spins, rows, i, x, y, z)
     return most
 
 
 @njit(cache=True, parallel=True)
 def cool(
-    spins, neighbours, planar, axial, twist, anisotropy, field, hot, cold, ising, steps, seeds,
-    energies,
+    spins, neighbours, planar, axial, twist, dipoles, single, low, field, hot, cold, ising, steps,
+    seeds, energies,
 ):  # fmt: skip
     """Cool each copy from one temperature to another, and then let its spins relax."""
     for r in prange(len(spins)):
         np.random.seed(seeds[r])
         own = spins[r]
+        rows = _rows(own, dipoles)
         for step in range(steps):
             beta = 1 / (hot * (cold / hot) ** (step / steps))
-            args = (neighbours, planar, axial, twist, anisotropy, field, beta)
-            _heat_bath(own, *args, ising)
+            args = (neighbours, planar, axial, twist, dipoles, single, field, beta)
+            _heat_bath(own, rows, *args, ising)
             if not ising:
-                _reflect(own, *args)
+                _reflect(own, rows, *args)
         for _ in range(20000):
-            change = _align(own, neighbours, planar, axial, twist, anisotropy, field, ising)
+            change = _align(
+                own, rows, neighbours, planar, axial, twist, dipoles, single, low, field, ising
+            )
             if change < 1e-8:
                 break
-        energies[r] = energy(own, neighbours, planar, axial, twist, anisotropy, field)
+        energies[r] = energy(own, neighbours, planar, axial, twist, dipoles, single, field)
 
 
 @njit(cache=True, fastmath=True)
@@ -244,32 +305,90 @@ def measure(spins, weights, out):
         out[3 * p], out[3 * p + 1], out[3 * p + 2] = x, y, z
 
 
+@njit(cache=True)
+def quantum_weight(spins, neighbours, planar, axial, twist, easy, roots, beta):
+    """First quantum change of the logarithm of the probability of a state.
+
+    ``easy`` is the anisotropy and ``roots`` is the inverse of the length of each quantum spin.
+    The three sums are the ones of the expansion of Wigner and Kirkwood. The first has the second
+    derivatives of the energy, the second also the first derivatives, and the last one only them.
+    """
+    second = third = slopes = 0.0
+    turns = np.empty_like(spins)
+    outside = np.zeros(len(planar))
+    nothing = np.zeros((len(planar), 0, 0, 6, 0))
+    rows = np.empty((3, 0))
+    for i in range(len(spins)):
+        c = i % len(planar)
+        fx, fy, fz = _local_field(
+            spins, rows, i, c, neighbours, planar, axial, twist, nothing, outside
+        )
+        x, y, z = spins[i]
+        fz += 2 * easy[c] * z
+        along = fx * x + fy * y + fz * z
+        tx, ty, tz = y * fz - z * fy, z * fx - x * fz, x * fy - y * fx
+        size = tx * tx + ty * ty + tz * tz
+        own = roots[c] * roots[c]
+        second += 2 * own * along * (along - 2 * easy[c] * (1 - z * z))
+        third += own * (along * size - 2 * easy[c] * tz * tz)
+        slopes += own * size
+        turns[i, 0], turns[i, 1], turns[i, 2] = tx, ty, tz
+    cell = len(planar)
+    for i in range(len(spins)):
+        c = i % cell
+        x, y, z = spins[i]
+        tx, ty, tz = turns[i]
+        for k in range(neighbours.shape[1]):
+            j = neighbours[i, k]
+            both = roots[c] * roots[j % cell]
+            a, b = planar[c, k], axial[c, k]
+            p = q = r = 0.0
+            if twist.shape[1]:
+                p, q, r = twist[c, k]
+            u, v, w = spins[j]
+            # The tensor of the bond, and the one of its cofactors.
+            fx = (a * b + p * p) * u + (r * b + p * q) * v + (r * p - a * q) * w
+            fy = (p * q - r * b) * u + (a * b + q * q) * v + (a * p + q * r) * w
+            fz = (r * p + a * q) * u + (q * r - a * p) * v + (a * a + r * r) * w
+            second += 2 * both * (x * fx + y * fy + z * fz)
+            u, v, w = turns[j]
+            fx = a * u + r * v - q * w
+            fy = a * v - r * u + p * w
+            fz = b * w + q * u - p * v
+            third -= both * (tx * fx + ty * fy + tz * fz)
+    return beta * beta * ((slopes - second) / 16 + beta * third / 24)
+
+
 @njit(cache=True, parallel=True)
 def run(
-    spins, neighbours, planar, axial, twist, anisotropy, moments, fields, temperatures, ising, rule,
-    turns, clusters, warm, steps, seeds, weights, series,
+    spins, neighbours, planar, axial, twist, dipoles, single, moments, fields, temperatures, ising,
+    rule, turns, clusters, warm, steps, seeds, weights, roots, easy, series,
 ):  # fmt: skip
-    """Simulate each copy at its temperature and field, and save its energy and sums."""
-    uniaxial = np.any(anisotropy != 0) or np.any(planar != axial)
+    """Simulate each copy at its temperature and field, and save its energy and sums.
+
+    If there are ``roots``, the last column is the quantum change of the weight of the state.
+    """
+    uniaxial = np.any(single != 0) or np.any(planar != axial)
     for r in prange(len(temperatures)):
         np.random.seed(seeds[r])
         own = spins[r]
+        rows = _rows(own, dipoles)
         beta, field = 1 / temperatures[r], fields[r] * moments
         stack = np.empty(len(own), dtype=np.int64)
         turn = np.zeros(len(own), dtype=np.int64)
-        now = energy(own, neighbours, planar, axial, twist, anisotropy, field)
-        args = (neighbours, planar, axial, twist, anisotropy, field, beta)
+        now = energy(own, neighbours, planar, axial, twist, dipoles, single, field)
+        args = (neighbours, planar, axial, twist, dipoles, single, field, beta)
         # The number of clusters in a step comes from the first half of the warming, and then it
         # is constant. To stop at a number of spins instead would favour the large clusters.
         count, turned, seen = 1, 0, 0
         for step in range(warm + steps):
             if rule == 0:
-                now += _heat_bath(own, *args, ising)
+                now += _heat_bath(own, rows, *args, ising)
             else:
-                now += _metropolis(own, *args, ising)
+                now += _metropolis(own, rows, *args, ising)
             if not ising:
                 for _ in range(turns):
-                    now += _reflect(own, *args)
+                    now += _reflect(own, rows, *args)
             if fields[r] == 0 and clusters:
                 for _ in range(count):
                     seen += 1
@@ -283,3 +402,7 @@ def run(
             if step >= warm:
                 series[r, step - warm, 0] = now
                 measure(own, weights, series[r, step - warm, 1:])
+                if len(roots):
+                    series[r, step - warm, -1] = quantum_weight(
+                        own, neighbours, planar, axial, twist, easy, roots, beta
+                    )

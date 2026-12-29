@@ -8,7 +8,13 @@ Each magnetic atom has a spin, a unit vector $`e_i`$. The energy is
 E = -\sum_{i \lt j} J_{ij} \left( e_i^x e_j^x + e_i^y e_j^y + a\, e_i^z e_j^z \right) - \sum_{i \lt j} D_{ij} \cdot (e_i \times e_j) - \sum_i K_i (e_i^z)^2 - \sum_i \mu_i B e_i^z .
 ```
 
-The exchange $`J`$ aligns the neighbours, $`K`$ and $`a`$ make the axis z easy or hard, and $`\mu`$ is the moment of an atom in the field $`B`$. The vector $`D`$ of Dzyaloshinskii and Moriya [12, 13] makes an angle between two neighbours. At an interface it is in the layer and perpendicular to the bond, and in the bulk of some crystals it is along the bond. Each pair is counted once. Some papers count it twice, or use spins of length $`S`$. Then their constants need a factor, two or $`S^2`$. If the constants come from magnons, the critical temperature needs the square of the length of a quantum spin, $`S(S+1)`$, instead of $`S^2`$. El Mendili and Zhitomirsky [16] prove that this is the first term of a series in $`1/S(S+1)`$. In BiFeO₃ it makes the temperature 1.4 times higher. With `ising=True` the spins only point up or down.
+The exchange $`J`$ aligns the neighbours, $`K`$ and $`a`$ make the axis z easy or hard, and $`\mu`$ is the moment of an atom in the field $`B`$. The vector $`D`$ of Dzyaloshinskii and Moriya [12, 13] makes an angle between two neighbours. At an interface it is in the layer and perpendicular to the bond, and in the bulk of some crystals it is along the bond. Each pair is counted once. Some papers count it twice, or use spins of length $`S`$. Then their constants need a factor, two or $`S^2`$. If the constants come from magnons, the critical temperature needs the square of the length of a quantum spin, $`S(S+1)`$, instead of $`S^2`$. El Mendili and Zhitomirsky [16] prove that this is the first term of a series in $`1/S(S+1)`$. In BiFeO₃ it makes the temperature 1.4 times higher. `curie_temperature(material, spin=S)` uses this length, and also the [next term](#critical-temperature-of-quantum-spins). With `ising=True` the spins only point up or down.
+
+With `dipoles=True` there is also the magnetic force between all the moments,
+
+```math
+E_d = \frac{\mu_0}{4 \pi} \sum_{i \lt j} \frac{\mu_i \mu_j}{r_{ij}^3} \left[ e_i \cdot e_j - 3 (e_i \cdot \hat{r}_{ij}) (e_j \cdot \hat{r}_{ij}) \right] .
+```
 
 ## Order
 
@@ -31,6 +37,19 @@ A spiral has spins far from the easy directions, and this costs energy. It is th
 for an easy axis. The factor $`8 / \pi^2`$ is because the spins turn faster in the hard directions. For a long spiral in a layer this is the exact condition, $`D > 4 \sqrt{A K} / \pi`$, where $`A`$ is the stiffness of the exchange.
 
 The order $`m`$ is the sum of the spins with the amplitudes of the pattern. Some crystals have several equivalent patterns, such as MnO with four. Then $`m^2`$ is the sum of all. In a spiral the amplitudes are complex. There are two sums for each wave, with a cosine and a sine, and $`m`$ is one for a perfect spiral. A block changes the wave a bit, to have a whole number of turns.
+
+With an easy axis and dipoles, the matrix also has the component zz of the force between them. Without an easy axis only the exchange decides the pattern. The dipoles never decide if there is a spiral.
+
+## Dipoles
+
+The force between dipoles falls slowly, so each atom feels all the atoms of the block and all their copies. The program adds the copies only once, and saves a tensor for each pair of atoms.
+
+- In a crystal it is the sum of Ewald [21]. One part falls fast with the distance, and the other one is a sum over waves. The wave zero is the field of the surface, and it is not there. So the block is inside a long needle, or in one domain of a sample with many of them. The field of a uniform magnet is then the one of Lorentz, $`\mu_0 M / 3`$.
+- In a layer and in a chain it is a direct sum up to a large distance with a soft end, and an integral for the rest.
+
+Then a step looks at all the pairs, and the time grows with the square of the number of atoms. A thousand atoms are fast, and ten thousand are slow. There are no clusters with dipoles, because the force has both signs.
+
+An atom also feels its own copies. If the block is not a cube, this is a small anisotropy, and the program has it.
 
 ## Textures
 
@@ -76,6 +95,26 @@ With order it is 2/3. Without order it goes to $`1 - (n + 2) / 3n`$ for $`n`$ co
 
 The error comes from 200 fits with random changes of the size of the errors. It does not have the shift of the crossing in small blocks, which is 0.2 % to 0.4 %.
 
+## Critical temperature of quantum spins
+
+A quantum spin $`S`$ is a vector of length $`\sqrt{S(S+1)}`$ whose components do not commute. At high temperature this changes the probability of a state a bit. The expansion of Wigner [22] and Kirkwood [23] gives the first change. I write the quantum spins as functions on a sphere with the symbols of Stratonovich, where a spin is exactly $`\sqrt{S(S+1)}\, e_i`$. The probability of the classical state is then $`\exp(-\beta E + w)`$, with $`\beta = 1/kT`$ and
+
+```math
+w = \frac{1}{S(S+1)} \left[ \frac{\beta^2}{16} \left( \sum_i |\tau_i|^2 - 2 \sum_i d_i^2 - 2 \sum_{i \ne j} J_{ij}^2\, e_i \cdot e_j \right) + \frac{\beta^3}{24} \left( \sum_i d_i |\tau_i|^2 - \sum_{i \ne j} J_{ij}\, \tau_i \cdot \tau_j \right) \right] .
+```
+
+Here $`F_i = \sum_j J_{ij} e_j`$ is the field of the neighbours, $`d_i = e_i \cdot F_i`$ is the energy of a spin in it, and $`\tau_i = e_i \times F_i`$ is its torque. The rest of the change falls with the square of $`S(S+1)`$. With other forms of the exchange the squares $`J_{ij}^2`$ are the cofactors of the tensor of the bond. The energy of the anisotropy is $`K \sqrt{1 - 3/4S(S+1)}`$ times the classical one, and it has its own terms. If the spins are different, each one has its $`S`$.
+
+The mean of $`w`$ is not important for the order. What moves the critical temperature is how $`w`$ changes with the order. The cumulant of Binder feels a small change $`w`$ as much as a change of $`\beta`$:
+
+```math
+T_c = \frac{T_{\mathrm{cl}}}{1 + \delta} , \qquad \delta = \frac{D[w]}{\beta\, D[E]} , \qquad D[x] = \frac{\langle m^4 x \rangle}{\langle m^4 \rangle} - 2 \frac{\langle m^2 x \rangle}{\langle m^2 \rangle} + \langle x \rangle .
+```
+
+$`T_{\mathrm{cl}}`$ is the critical temperature of classical spins of length $`\sqrt{S(S+1)}`$, and one more simulation of the large block at this temperature gives $`\delta`$.
+
+El Mendili and Zhitomirsky [16] find the numbers of this term with a fit to series of high temperature, and they leave its calculation for later. Here it comes from the simulation, for any crystal and exchange. Garanin, Kladko and Fulde [24] have an effective energy for classical spins of length $`S`$, with coherent states. The dipoles are in the simulation, but not in $`w`$.
+
 ## Quantum spin waves
 
 A classical spin can turn by any small angle, so at low temperature each wave of spins has the energy $`kT`$. In a real magnet a wave has a number of quanta of energy $`E(q)`$, and in a cold magnet there are few of them. This is why the magnetization of a cold simulation falls like $`T`$, and the measured one like $`T^{3/2}`$, the law of Bloch.
@@ -115,6 +154,10 @@ There are no parameters to fit, and the limits are correct:
 - For a long spin both formulas are the same, and $`T = T_c`$.
 - In a cold ferromagnet $`C = 1 - \Phi / S`$, which is the law of Bloch.
 - Near the critical temperature $`T = T_c (S + 1) / S`$, which is the rule of [16].
+
+With dipoles the sums of Ewald have the phase of each wave. A long wave of a ferromagnet has then the energy of Holstein and Primakoff [25], which depends on its direction.
+
+`quantum_temperatures` does not have the change $`w`$ of the last section, so near the critical temperature it is a bit high.
 
 An antiferromagnet has quanta at zero temperature too, and $`\Phi`$ includes them. Then the coldest simulations have more order than the real material at any temperature, and the result is a NaN. If there are several kinds of atoms, each one has its $`x`$ and its $`\Phi`$, and the means over all the atoms are equal.
 
@@ -183,6 +226,12 @@ The constants of [7] and [15] and the ones of TB2J [11] count each pair twice, s
 - Spin waves of a ferromagnet, an antiferromagnet, spins at 120 degrees and a spiral with $`D`$ against exact formulas, and the stiffness of the garnet against the one of [20].
 - The part of the spin that four antiferromagnets lose at zero temperature.
 - The three limits of the real temperature.
+- The quantum change $`w`$ against the exact levels of two spins of length 8, with anisotropy and with $`D`$.
+- Critical temperatures of two models with spins of 1 against series.
+- The sums of the force between dipoles against known patterns [26], against a larger cell and in the three dimensions.
+- The energy of a block with dipoles against the sum of all the pairs.
+- Sixteen Ising spins with dipoles against the sum over all the states, and two vectors against an integral.
+- The long waves of a ferromagnet with dipoles against [25].
 - The error against the spread of 60 simulations.
 - The compiled code against the same code in Python.
 
@@ -208,3 +257,9 @@ The constants of [7] and [15] and the ones of TB2J [11] count each pair twice, s
 18. H. B. Callen, *Physical Review* **130**, 890 (1963).
 19. V. Cherepanov, I. Kolokolov and V. L'vov, *Physics Reports* **229**, 81 (1993).
 20. C. M. Srivastava and R. Aiyar, *Journal of Physics C* **20**, 1119 (1987).
+21. P. P. Ewald, *Annalen der Physik* **369**, 253 (1921).
+22. E. Wigner, *Physical Review* **40**, 749 (1932).
+23. J. G. Kirkwood, *Physical Review* **44**, 31 (1933).
+24. D. A. Garanin, K. Kladko and P. Fulde, *European Physical Journal B* **14**, 293 (2000).
+25. T. Holstein and H. Primakoff, *Physical Review* **58**, 1098 (1940).
+26. J. M. Luttinger and L. Tisza, *Physical Review* **70**, 954 (1946).
