@@ -29,6 +29,7 @@ from .material import (
     palladium_iron_iridium,
     yttrium_iron_garnet,
 )
+from .quantum import magnons, quantum_temperatures
 from .simulate import Simulation, simulate
 from .textures import GroundState, ground_state, topological_charge
 
@@ -61,8 +62,10 @@ __all__ = [
     "hcp",
     "honeycomb",
     "iron",
+    "magnons",
     "nickel",
     "palladium_iron_iridium",
+    "quantum_temperatures",
     "read_tb2j",
     "simulate",
     "square",
