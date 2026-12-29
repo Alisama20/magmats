@@ -636,6 +636,9 @@ def palladium_iron_iridium() -> Material:
 def yttrium_iron_garnet() -> Material:
     """Return the ferrimagnet Y3Fe5O12, or YIG, with the constants of Barker and Bauer.
 
+    They are J S (S + 1) for spins of 5/2, so the critical temperature has the factor of the
+    quantum spins inside. For the spin waves, use ``magnons(material, waves, spin=3.5)``.
+
     J. Barker and G. E. W. Bauer, *Physical Review Letters* **117**, 217201 (2016).
     """
     joule = 1 / 1.602176634e-22  # meV

@@ -2,7 +2,7 @@
 
 The format is the one of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-29
 
 ### Added
 
@@ -11,6 +11,9 @@ The format is the one of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 - `ground_state` finds the spins with the least energy in a field, and `topological_charge` counts the skyrmions.
 - `palladium_iron_iridium`, a layer of iron with skyrmions.
 - A benchmark of spirals and skyrmions against papers.
+- `quantum_temperatures` finds the real temperature where the order is the one of a classical simulation, with quantum spin waves and without parameters ([#8](https://github.com/Alisama20/magmats/issues/8)).
+- `magnons` gives the energies of the spin waves of any order.
+- A benchmark of the magnetization of EuO, EuS and four metals, and of the critical temperature of five insulators, against measurements.
 
 ### Changed
 
@@ -58,5 +61,6 @@ First version as a package. The tag `coursework` has the notebooks of the Ising 
 
 - The English notebook had an error of syntax in the cell of the animation, so it did not run to the end.
 
+[0.3.0]: https://github.com/Alisama20/magmats/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Alisama20/magmats/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Alisama20/magmats/releases/tag/v0.1.0
