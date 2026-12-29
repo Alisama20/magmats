@@ -2,7 +2,7 @@
 
 The format is the one of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-29
 
 ### Added
 
@@ -61,5 +61,6 @@ First version as a package. The tag `coursework` has the notebooks of the Ising 
 
 - The English notebook had an error of syntax in the cell of the animation, so it did not run to the end.
 
+[0.3.0]: https://github.com/Alisama20/magmats/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Alisama20/magmats/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Alisama20/magmats/releases/tag/v0.1.0

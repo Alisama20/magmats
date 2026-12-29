@@ -83,14 +83,14 @@ A classical spin can turn by any small angle, so at low temperature each wave of
 `magnons` gives $`E(q)`$ at zero temperature. Each spin has the length $`S`$, half of its moment in Bohr magnetons, and small quantum turns around its direction in the order of the material. With one atom in each cell of a ferromagnet
 
 ```math
-E(q) = \frac{1}{S} \sum_j J_{0j} \left( 1 - \cos q \cdot r_j \right) + \frac{2K}{S} .
+E(q) = \frac{1}{S} \sum_j J_{0j} \left( 1 - \cos(q \cdot r_j) \right) + \frac{2K}{S} .
 ```
 
 In the other orders the waves of all the atoms of the pattern mix, and the energies come from the transformation of Bogoliubov with the method of Colpa [17].
 
 `quantum_temperatures` looks for the temperature where the quantum waves make the same disorder as the simulation. A simulation at the temperature $`T_c`$ has the order $`m`$. With disorder the waves are softer, and I use $`m E(q)`$ for their energies.
 
-1. The mean of a classical spin with these waves is the function of Langevin, $`L(x) = \coth x - 1/x`$, with
+1. The mean of a classical spin with these waves is the function of Langevin, $`L(x) = \coth(x) - 1/x`$, with
 
 ```math
 \frac{1}{x} = \frac{k T_c}{S} \left\langle \frac{1}{m E(q)} \right\rangle_q .
