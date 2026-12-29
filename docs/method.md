@@ -5,7 +5,7 @@
 Each magnetic atom has a spin, a unit vector $`e_i`$. The energy is
 
 ```math
-E = -\sum_{i<j} J_{ij} \left( e_i^x e_j^x + e_i^y e_j^y + a\, e_i^z e_j^z \right) - \sum_{i<j} D_{ij} \cdot (e_i \times e_j) - \sum_i K_i (e_i^z)^2 - \sum_i \mu_i B e_i^z .
+E = -\sum_{i \lt j} J_{ij} \left( e_i^x e_j^x + e_i^y e_j^y + a\, e_i^z e_j^z \right) - \sum_{i \lt j} D_{ij} \cdot (e_i \times e_j) - \sum_i K_i (e_i^z)^2 - \sum_i \mu_i B e_i^z .
 ```
 
 The exchange $`J`$ aligns the neighbours, $`K`$ and $`a`$ make the axis z easy or hard, and $`\mu`$ is the moment of an atom in the field $`B`$. The vector $`D`$ of Dzyaloshinskii and Moriya [12, 13] makes an angle between two neighbours. At an interface it is in the layer and perpendicular to the bond, and in the bulk of some crystals it is along the bond. Each pair is counted once. Some papers count it twice, or use spins of length $`S`$. Then their constants need a factor, two or $`S^2`$. If the constants come from magnons, I use the square of the length of a quantum spin, $`S(S+1)`$, instead of $`S^2`$. This is only an approximation. In BiFeO₃ it makes the temperature 1.4 times higher. With `ising=True` the spins only point up or down.
