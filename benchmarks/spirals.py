@@ -63,6 +63,11 @@ def langasite():
     material = Material("langasite", crystal, bonds, moment=5)
     pitch = material.order.period / height
     print(f"langasite: a turn in {pitch:.3f} cells   measured 7")
+    # The eigenvalues of this wave are the patterns whose triangles turn in one way or the other.
+    values = np.linalg.eigvalsh(material._exchange_of_waves(np.array([[0, 0, 1 / 7]]))[0])
+    first, second = 1.4 * values[:-3:-1] / (3 * BOLTZMANN)
+    print(f"           mean field with S(S + 1) {first:.1f} K, and {second:.1f} K if the triangles")
+    print("           turn the other way   other calculation 41 K")
     found = curie_temperature(material, size=(6, 6, 7), steps=2000, seed=1)
     kelvin, error = found.temperature, found.error
     print(f"langasite: {kelvin:.2f} +- {error:.2f} K   with S(S + 1) {1.4 * kelvin:.1f} K")

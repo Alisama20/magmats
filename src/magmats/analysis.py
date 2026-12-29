@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -12,6 +12,7 @@ from scipy.integrate import quad
 from scipy.interpolate import PchipInterpolator
 
 from .material import BOLTZMANN, MAGNETON, Material
+from .quantum import _longer, _quantum_shift, _spins
 from .simulate import _shape, simulate
 
 Array = NDArray[np.float64]
@@ -33,6 +34,9 @@ class Curie:
         Temperatures of the last simulation.
     cumulants, errors
         Cumulant of Binder of both blocks, and its error.
+    classical
+        Temperature in kelvin where the cumulants cross. With quantum spins it is a bit higher
+        than ``temperature``, and without them it is the same.
     """
 
     temperature: float
@@ -41,6 +45,7 @@ class Curie:
     temperatures: Array = dataclasses.field(repr=False)
     cumulants: Array = dataclasses.field(repr=False)
     errors: Array = dataclasses.field(repr=False)
+    classical: float
 
 
 def curie_temperature(
@@ -50,6 +55,7 @@ def curie_temperature(
     steps: int = 3000,
     copies: int = 4,
     seed: int | None = None,
+    spin: float | Mapping[str, float] | None = None,
 ) -> Curie:
     """Find the temperature where the order of the spins of a material ends.
 
@@ -68,6 +74,11 @@ def curie_temperature(
         whole number of turns of the spiral if there is one.
     steps, copies, seed
         As in `simulate`, for the last simulation.
+    spin
+        Length S of the quantum spin of each atom, or of each kind of atom, such as 1 in NiO. Use
+        it if the exchange is J S^2 with the J of an insulator, for example from neutrons. Then the
+        temperature is the one of quantum spins: with S (S + 1) in place of S^2, and with the
+        first term of the rest of the quantum change. By default the spins are classical.
 
     Examples
     --------
@@ -77,6 +88,11 @@ def curie_temperature(
     >>> abs(found.temperature - 2.269) < 0.05
     True
     """
+    if spin is not None:
+        if material.ising:
+            raise ValueError("spins that only point up or down have no length S")
+        lengths = _spins(material, spin)
+        material = _longer(material, lengths)
     crystal = material.crystal
     if size is None:
         least = 4 if crystal.atoms <= 8 else 3
@@ -126,9 +142,17 @@ def curie_temperature(
     noise = np.random.default_rng(next(seeds)).standard_normal((200, len(near)))
     zeros = np.array([_zero(near, one, spread, centre) for one in gap + noise * spread])
     best, error = _zero(near, gap, spread, centre), float(zeros.std())
-    if len(set(small)) == 1:
-        return Curie(best, error, (small[0], 2 * small[0]), near, cumulants, errors)
-    return Curie(best, error, sizes, near, cumulants, errors)
+    classical = best
+    if spin is not None:
+        shift, extra = _quantum_shift(
+            material, best, sizes[1], lengths, steps, copies, int(next(seeds))
+        )
+        best /= 1 + shift
+        error = best * float(np.hypot(error / classical, extra / (1 + shift)))
+    same = len(set(small)) == 1
+    return Curie(
+        best, error, (small[0], 2 * small[0]) if same else sizes, near, cumulants, errors, classical
+    )
 
 
 def _zero(temperatures: Array, gap: Array, error: Array, guess: float) -> float:

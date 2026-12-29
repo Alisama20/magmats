@@ -22,6 +22,7 @@ from magmats import (
     square,
     yttrium_iron_garnet,
 )
+from magmats.simulate import _forces
 
 RULES = [
     ("heat bath", 0, 0.0),
@@ -198,6 +199,7 @@ CASES = [
     (yttrium_iron_garnet(), 300.0, 0.0),
     (Material("free", chain(), [0.0]), 2.0, 0.0),
     (Material("quarter turns", chain(), [0.0], dmi=[1.0], dmi_axis="bulk"), 5.0, 1.0),
+    (Material("dipoles", square(), [0.1], 3.0, 0.1, dipoles=True), 2.0, 1.0),
 ]
 
 
@@ -219,15 +221,15 @@ def test_the_compiled_code_does_the_same_as_python(rule, material, temperature, 
     python = simulate(material, temperature, field, clusters=0, **options)
     np.testing.assert_allclose(python.steps, compiled.steps, rtol=1e-9, atol=1e-9)
 
-    if material.twisted:
+    if material.twisted or material.dipoles:
         return
     # Numba and NumPy choose the first spin of a cluster in different ways, so here the test is
     # the sum of the changes of the energy against the energy of the spins at the end.
     run = simulate(material, temperature, field, clusters=1, **options)
-    table = material.table((size,) * material.crystal.dimension)
+    forces = _forces(material, (size,) * material.crystal.dimension)
     kelvin = field * material.moments * MAGNETON / BOLTZMANN
     for spins, steps in zip(run.spins, run.steps, strict=True):
-        total = _kernels.energy(spins, *table, material.anisotropies / BOLTZMANN, kelvin)
+        total = _kernels.energy(spins, *forces, kelvin)
         assert steps[-1, 0] == pytest.approx(total, abs=1e-8)
 
 

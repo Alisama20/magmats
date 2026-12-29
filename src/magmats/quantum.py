@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from itertools import product
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.optimize import brentq
 
+from .crystal import Bond
+from .dipoles import DIPOLE, lattice_sums
 from .material import BOLTZMANN, Material
-from .simulate import Simulation, _cells, _first_spins
+from .simulate import _BLOCKS, Simulation, _cells, _each_step, _first_spins, _run
 
 Array = NDArray[np.float64]
 Complex = NDArray[np.complex128]
@@ -245,6 +248,24 @@ def _spin_waves(material: Material, waves: Array, lengths: Array) -> tuple[Array
             create = scale * (across[i] @ tensor @ across[j])
             pair[:, i, j] += create * phase
             pair[:, j, i] += create * phase.conj()
+    if material.dipoles:
+        # Here each pair is twice, and an atom also feels its own copies.
+        frame = np.array(material.crystal.vectors)
+        places = ((cells @ frame)[:, None] + material.crystal.places).reshape(-1, 3)
+        homes = np.repeat(cells, atoms, axis=0)
+        moments = np.tile(material.moments, len(cells))
+        steps = (places[None] - places[:, None]).reshape(-1, 3)
+        turns = np.concatenate([np.zeros((1, waves.shape[1])), waves * shape])
+        sums = lattice_sums(np.array(shape)[:, None] * frame, steps, turns)
+        sums = sums.reshape(len(turns), count, count, 3, 3)
+        sums = sums * (DIPOLE * np.outer(moments, moments))[:, :, None, None]
+        fields += np.einsum("ijab,jb->ia", sums[0].real, spins)
+        phases = np.exp(2j * np.pi * (homes[None] - homes[:, None]) @ waves.T)
+        phases = phases * (-0.5 / np.sqrt(np.outer(lengths, lengths)))[:, :, None]
+        parts = np.einsum("wijab,ijw->wijab", sums[1:], phases)
+        normal += np.einsum("ia,wijab,jb->wij", across, parts, across.conj())
+        opposite += np.einsum("ia,wijab,jb->wij", across.conj(), parts, across)
+        pair += np.einsum("ia,wijab,jb->wij", across, parts, across)
     easy = np.tile(material.anisotropies, len(cells))
     fields[:, 2] += 2 * easy * spins[:, 2]
     along = (fields * spins).sum(axis=1)
@@ -280,3 +301,59 @@ def _bogoliubov(matrix: Complex, scale: float) -> tuple[Array, Array, Array]:
     parts = np.abs(waves) ** 2
     up, down = parts[:, :count], parts[:, count:]
     return energies, up + down, down.sum(axis=2)
+
+
+def _longer(material: Material, lengths: Array) -> Material:
+    """Material whose spins have the length of quantum spins, the root of S (S + 1)."""
+    squares = lengths * (lengths + 1)
+    roots = np.sqrt(squares) / lengths
+    bonds = []
+    for bond in material.bonds:
+        factor = float(roots[bond.start] * roots[bond.end])
+        x, y, z = (factor * value for value in bond.dmi)
+        bonds.append(Bond(bond.start, bond.end, bond.cell, factor * bond.exchange, (x, y, z)))
+    # The square of a component of a quantum spin has less weight than the one of a vector.
+    easy = roots**2 * np.sqrt(np.maximum(1 - 0.75 / squares, 0))
+    kinds = material.crystal.kinds
+    return replace(
+        material,
+        exchange=bonds,
+        dmi=(),
+        moment=dict(zip(kinds, material.moments * roots, strict=True)),
+        anisotropy=dict(zip(kinds, material.anisotropies * easy, strict=True)),
+    )
+
+
+def _quantum_shift(
+    material: Material, temperature: float, shape: tuple[int, ...], lengths: Array, steps: int,
+    copies: int, seed: int,
+) -> tuple[float, float]:  # fmt: skip
+    """Part of the critical temperature that quantum spins lose, and its error.
+
+    The first quantum change of the weight of each state moves the cumulant of Binder as much as a
+    change of the inverse of the temperature.
+    """
+    copies *= 8  # as many states as in the last simulation of the critical temperature
+    series, spins = _run(
+        material, np.array([temperature]), np.zeros(1), shape, steps, steps // 3, copies,
+        seed=seed, roots=1 / np.sqrt(lengths * (lengths + 1)),
+    )  # fmt: skip
+    series = series[0, :, -(steps // _BLOCKS) * _BLOCKS :]
+    values = _each_step(series[..., :-1], material, spins.shape[-2])
+    square, fourth = values[..., 5], values[..., 6]
+    parts = [part.reshape(copies * _BLOCKS, -1).mean(axis=1) for part in (
+        square, fourth, series[..., 0], series[..., -1],
+        square * series[..., 0], fourth * series[..., 0],
+        square * series[..., -1], fourth * series[..., -1],
+    )]  # fmt: skip
+    blocks = np.array(parts)
+
+    def shift(m: Array) -> Array:
+        """Slope of the cumulant with the quantum change, over the one with the energy."""
+        slopes = [m[5 + k] / m[1] - 2 * m[4 + k] / m[0] + m[2 + k // 2] for k in (0, 2)]
+        return np.asarray(temperature * slopes[1] / slopes[0])
+
+    count = blocks.shape[1]
+    total = blocks.sum(axis=1)
+    others = shift((total[:, None] - blocks) / (count - 1))
+    return float(shift(total / count)), float(np.sqrt((count - 1) * others.var()))

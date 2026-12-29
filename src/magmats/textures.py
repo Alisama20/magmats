@@ -12,7 +12,7 @@ from scipy.spatial import Delaunay
 
 from . import _kernels
 from .material import BOLTZMANN, MAGNETON, Material
-from .simulate import _cells, _first_spins, _shape, _unit
+from .simulate import _cells, _first_spins, _forces, _shape, _unit
 
 Array = NDArray[np.float64]
 
@@ -120,8 +120,9 @@ def ground_state(
         least = max(2, int(np.ceil((500 / crystal.atoms) ** (1 / crystal.dimension))))
         size = material.block(least + least % 2)
     shape = _shape(material, size, turns=False)
-    neighbours, planar, axial, twist = material.table(shape)
-    atoms = len(neighbours)
+    forces = _forces(material, shape)
+    atoms, single = len(forces[0]), forces[-1]
+    tensors = single[:, [0, 3, 4, 3, 1, 5, 4, 5, 2]].reshape(-1, 3, 3)
     random = np.random.default_rng(seed)
     if start is None:
         spins = random.standard_normal((copies, atoms, 3))
@@ -134,8 +135,8 @@ def ground_state(
     seeds = random.integers(2**31, size=copies)
     hot = max(material.mean_field, 1e-300)
     rest = (
-        neighbours, planar, axial, twist, material.anisotropies / BOLTZMANN,
-        field * material.moments * MAGNETON / BOLTZMANN, hot, hot / 1000, material.ising,
+        *forces, np.linalg.eigvalsh(tensors)[:, 0], field * material.moments * MAGNETON / BOLTZMANN,
+        hot, hot / 1000, material.ising,
     )  # fmt: skip
     _kernels.cool(spins, *rest, steps, seeds, energies)
     if start is None:

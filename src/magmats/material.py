@@ -26,6 +26,7 @@ from .crystal import (
     neighbour_table,
     triangular,
 )
+from .dipoles import DIPOLE, lattice_sums
 
 BOLTZMANN: Final = 0.08617333262
 """Boltzmann constant in meV/K. An exchange of this size gives temperatures in units of it."""
@@ -120,6 +121,12 @@ class Material:
     dmi_axis
         ``"interface"`` for vectors in the layer and perpendicular to each bond, such as in a film
         on a heavy metal, or ``"bulk"`` for vectors along the bonds, such as in MnSi.
+    dipoles
+        Add the magnetic force between all the moments. The energy of each pair is
+        :math:`\mu_0 \mu_i \mu_j [e_i \cdot e_j - 3 (e_i \cdot r)(e_j \cdot r)] / 4 \pi r^3`, where
+        :math:`r` is the direction of the pair in the last factors. It makes a simulation much
+        slower, because each atom feels all the others. A crystal is a long needle, or a sample
+        with domains, so there is no field from its surface.
     mass
         Mass of the material in grams for each mole of magnetic atoms.
     debye
@@ -144,6 +151,7 @@ class Material:
     ising: bool = False
     dmi: Sequence[float] = field(default=(), hash=False)
     dmi_axis: Literal["interface", "bulk"] = "interface"
+    dipoles: bool = False
     mass: float | None = None
     debye: float | None = None
     atoms: float = 1.0
@@ -163,6 +171,8 @@ class Material:
             raise ValueError("dmi_axis has to be 'interface' or 'bulk'")
         if not np.all(np.isfinite([bond.dmi for bond in self.bonds])):
             raise ValueError("the Dzyaloshinskii-Moriya exchange has to be a number")
+        if self.dipoles and not self.ising and not self.easy_axis and not self._coupled:
+            raise ValueError("dipoles without an easy axis need some exchange")
         if self.ising and self.twisted:
             raise ValueError("spins that only point up or down have no Dzyaloshinskii-Moriya part")
 
@@ -194,6 +204,11 @@ class Material:
     def twisted(self) -> bool:
         """Whether there is Dzyaloshinskii-Moriya exchange."""
         return bool(np.any([bond.dmi for bond in self.bonds]))
+
+    @cached_property
+    def _coupled(self) -> bool:
+        """Whether there is any exchange."""
+        return self.twisted or bool(np.any([bond.exchange for bond in self.bonds]))
 
     @cached_property
     def bonds(self) -> tuple[Bond, ...]:
@@ -247,15 +262,22 @@ class Material:
         ((0.5, 0.5, 0.5),)
         """
         dimension, atoms = self.crystal.dimension, self.crystal.atoms
-        if not any(bond.exchange or any(bond.dmi) for bond in self.bonds):
+        if not self._coupled and not (self.dipoles and self.easy_axis):
             return Order("none", ((0.0,) * dimension,), np.ones((1, atoms)), 0.0)
         halves = np.array(list(product((0.0, 0.5), repeat=dimension)))
+        pairs = self._exchange_of_waves(halves).real
         simple = self._strength(halves)
         best = float(simple.max())
+        # Only the exchange decides if there is a spiral.
         spirals = self._spirals(halves[np.argmax(simple)], best)
         if len(spirals) and self._turns(spirals[0], best):
             return self._spiral(spirals, halves[np.argmax(simple)])
-        values, vectors = np.linalg.eigh(self._exchange_of_waves(halves).real)
+        if self.dipoles and self.easy_axis:
+            # The spins point along the axis z, so only this component of the force counts.
+            pairs = pairs * (self.axial if self.ising else max(self.axial, 1.0))
+            pairs += self._dipoles_of_waves(halves)
+            best = float(np.linalg.eigvalsh(pairs).max()) / (1 if self.ising else 3)
+        values, vectors = np.linalg.eigh(pairs)
         # The constants of first principles have some noise, so equivalent patterns can differ.
         waves, modes = np.nonzero(values > values.max() - 0.01 * abs(values.max()))
         amplitudes = np.array([vectors[q, :, m] for q, m in zip(waves, modes, strict=True)])
@@ -393,6 +415,22 @@ class Material:
             out[:, bond.end, bond.start] += phases[:, k].conj()
         return out
 
+    def _dipoles_of_waves(self, waves: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Matrix of the force between dipoles that point along the axis z, for each wave."""
+        crystal, atoms = self.crystal, self.crystal.atoms
+        steps = (crystal.places[None] - crystal.places[:, None]).reshape(-1, 3)
+        vectors = np.array(crystal.vectors)
+        if crystal.dimension == 3:
+            sums = lattice_sums(vectors, steps, waves)[:, :, 2, 2].real
+        else:
+            # Two cells in each direction, with the signs of each wave.
+            cells = np.array(list(product((0, 1), repeat=crystal.dimension)))
+            places = (steps[:, None] + cells @ vectors).reshape(-1, 3)
+            parts = lattice_sums(2 * vectors, places)[0, :, 2, 2].real.reshape(len(steps), -1)
+            sums = np.cos(2 * np.pi * waves @ cells.T) @ parts.T
+        both = np.outer(self.moments, self.moments)
+        return np.asarray(DIPOLE * both * sums.reshape(len(waves), atoms, atoms))
+
     def _tensor_of_waves(self, waves: NDArray[np.float64]) -> NDArray[np.complex128]:
         """Return the same matrix for the three components of each spin."""
         atoms = self.crystal.atoms
@@ -479,6 +517,8 @@ class Material:
 
     def scaled(self, factor: float) -> Material:
         """Return the same material with all its energies multiplied by a number."""
+        if self.dipoles:
+            raise ValueError("the force between dipoles comes from the moments, so it has no scale")
         exchange: Exchange
         if isinstance(self.exchange, Mapping):
             exchange = cast(

@@ -8,10 +8,12 @@ import pytest
 from magmats import (
     BOLTZMANN,
     Material,
+    _kernels,
     bcc,
     chain,
     chromium_triiodide,
     cubic,
+    curie_temperature,
     gadolinium,
     magnons,
     quantum,
@@ -221,3 +223,87 @@ SPIRAL = Material("test", chain(), [1.0], dmi=[1.0], dmi_axis="bulk")
 def test_errors(wrong, message):
     with pytest.raises(ValueError, match=message):
         wrong()
+
+
+def components(spin):
+    """Matrices of the three components of a quantum spin."""
+    heights = np.arange(spin, -spin - 1, -1)
+    raising = np.diag(np.sqrt(spin * (spin + 1) - heights[1:] * (heights[1:] + 1)), 1)
+    return np.array([(raising + raising.T) / 2, (raising - raising.T) / 2j, np.diag(heights)])
+
+
+@pytest.mark.parametrize(
+    ("bond", "easy"),
+    [
+        (np.eye(3), (0, 0)),
+        (-np.eye(3), (0, 0)),
+        (np.array([[1, 0.6, 0], [-0.6, 1, 0], [0, 0, 0.3]]), (0, 0)),
+        (np.eye(3), (0.8, 0.8)),
+        (np.zeros((3, 3)), (1.0, -1.0)),
+    ],
+)
+def test_the_quantum_weight_of_two_spins(bond, easy):
+    # The logarithm of the exact quantum sum, without the classical one, is the mean of the change
+    # of the weight. The rest falls with the square of S (S + 1).
+    spin, beta = 8, 1.0
+    square = spin * (spin + 1)
+    parts, one = components(spin), np.eye(2 * spin + 1)
+    quantum_sum = -np.einsum("ab,aij,bkl->ikjl", bond, parts, parts) / square
+    quantum_sum = quantum_sum.reshape(len(one) ** 2, -1)
+    crystal = (parts[2] @ parts[2] / square - one / 3).real
+    quantum_sum = quantum_sum - easy[0] * np.kron(crystal, one) - easy[1] * np.kron(one, crystal)
+    levels = np.linalg.eigvalsh(quantum_sum)
+    exact = np.log(np.exp(-beta * levels).mean())
+
+    heights, sizes = np.polynomial.legendre.leggauss(16)
+    vector = np.array([bond[1, 2], bond[2, 0], bond[0, 1]])
+    table = (
+        np.array([[1], [0]]), np.full((2, 1), bond[0, 0]), np.full((2, 1), bond[2, 2]),
+        np.array([[vector], [-vector]]),
+    )  # fmt: skip
+    strength = np.array(easy) * np.sqrt(1 - 0.75 / square)
+    roots = np.full(2, 1 / square**0.5)
+    total = change = 0.0
+    for (z, dz), (w, dw) in product(zip(heights, sizes, strict=True), repeat=2):
+        for angle in 2 * np.pi * np.arange(16) / 16:
+            flat = np.sqrt(1 - w * w)
+            spins = np.array(
+                [[np.sqrt(1 - z * z), 0, z], [flat * np.cos(angle), flat * np.sin(angle), w]]
+            )
+            energy = -spins[0] @ bond @ spins[1] - strength @ (spins[:, 2] ** 2 - 1 / 3)
+            weight = dz * dw / 64 * np.exp(-beta * energy)
+            total += weight
+            change += weight * _kernels.quantum_weight(spins, *table, strength, roots, beta)
+    difference = square * (exact - np.log(total))
+    assert abs(difference) > 0.003
+    assert square * change / total == pytest.approx(difference, rel=0.03)
+
+
+def test_critical_temperature_of_quantum_spins():
+    # Series of Oitmaa and Zheng, Journal of Physics: Condensed Matter 16, 8653 (2004), table 6.
+    found = {}
+    for sign, exact in ((1, 1.2994), (-1, 1.3676)):
+        model = Material("test", cubic(), [sign * BOLTZMANN])
+        run = curie_temperature(model, size=6, steps=1500, spin=1, seed=1)
+        found[sign] = run.temperature / 2
+        assert run.classical / 2 == pytest.approx(1.4429, rel=0.01)
+        assert run.error / 2 < 0.01
+        assert found[sign] == pytest.approx(exact, rel=0.02)
+    assert found[1] < found[-1]
+
+
+def test_long_quantum_spins_are_classical():
+    model = Material("test", cubic(), [BOLTZMANN])
+    run = curie_temperature(model, size=4, steps=400, spin=1000, seed=1)
+    assert run.temperature == pytest.approx(run.classical, rel=1e-5)
+    assert run.temperature == pytest.approx(1.443, rel=0.02)
+
+
+def test_each_kind_has_its_length():
+    garnet = yttrium_iron_garnet()
+    kinds = sorted(set(garnet.crystal.kinds))
+    longer = quantum._longer(garnet, np.where(np.array(garnet.crystal.kinds) == kinds[0], 1, 2.5))
+    factors = np.where(np.array(garnet.crystal.kinds) == kinds[0], 2**0.5, 1.4**0.5)
+    for one, other in zip(garnet.bonds, longer.bonds, strict=True):
+        assert other.exchange == pytest.approx(one.exchange * factors[one.start] * factors[one.end])
+    np.testing.assert_allclose(longer.moments, garnet.moments * factors)
