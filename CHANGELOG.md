@@ -2,6 +2,18 @@
 
 The format is the one of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-29
+
+### Added
+
+- `curie_temperature(material, spin=S)` gives the critical temperature of quantum spins, with S(S + 1) and with the first quantum change of the probability of each state ([#11](https://github.com/Alisama20/magmats/issues/11)). `Curie.classical` is the temperature without this change.
+- The force between dipoles, with `Material(..., dipoles=True)`. It is in `simulate`, `curie_temperature`, `ground_state`, `magnons` and `quantum_temperatures` ([#12](https://github.com/Alisama20/magmats/issues/12)).
+- A benchmark of the critical temperature of quantum spins against series, and one of dipoles against LiHoF₄, thin films, EuO and EuS.
+
+### Fixed
+
+- The README did not explain why the critical temperature of Ba₃NbFe₃Si₂O₁₄ is not the one of another simulation.
+
 ## [0.3.0] - 2026-12-29
 
 ### Added
@@ -61,6 +73,7 @@ First version as a package. The tag `coursework` has the notebooks of the Ising 
 
 - The English notebook had an error of syntax in the cell of the animation, so it did not run to the end.
 
+[0.4.0]: https://github.com/Alisama20/magmats/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Alisama20/magmats/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Alisama20/magmats/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Alisama20/magmats/releases/tag/v0.1.0

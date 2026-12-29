@@ -76,9 +76,10 @@ def curie_temperature(
         As in `simulate`, for the last simulation.
     spin
         Length S of the quantum spin of each atom, or of each kind of atom, such as 1 in NiO. Use
-        it if the exchange is J S^2 with the J of an insulator, for example from neutrons. Then the
-        temperature is the one of quantum spins: with S (S + 1) in place of S^2, and with the
-        first term of the rest of the quantum change. By default the spins are classical.
+        it with the constants of an insulator, for example from neutrons: the exchange is J S^2
+        and the anisotropy is D S^2. Then the temperature is the one of quantum spins, with
+        S (S + 1) in place of S^2 and with the first term of the rest of the quantum change. By
+        default the spins are classical.
 
     Examples
     --------

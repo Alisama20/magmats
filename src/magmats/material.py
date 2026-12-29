@@ -123,8 +123,8 @@ class Material:
         on a heavy metal, or ``"bulk"`` for vectors along the bonds, such as in MnSi.
     dipoles
         Add the magnetic force between all the moments. The energy of each pair is
-        :math:`\mu_0 \mu_i \mu_j [e_i \cdot e_j - 3 (e_i \cdot r)(e_j \cdot r)] / 4 \pi r^3`, where
-        :math:`r` is the direction of the pair in the last factors. It makes a simulation much
+        :math:`\mu_0 \mu_i \mu_j [e_i \cdot e_j - 3 (e_i \cdot n) (e_j \cdot n)] / 4 \pi r^3`, where
+        :math:`r` is the distance and :math:`n` is its direction. It makes a simulation much
         slower, because each atom feels all the others. A crystal is a long needle, or a sample
         with domains, so there is no field from its surface.
     mass

@@ -1,7 +1,7 @@
 """Compare the quantum critical temperatures, the spin waves and the real temperatures.
 
 Run ``python benchmarks/quantum.py``, or give the names of some parts. All of them take about
-twelve minutes with fifteen threads.
+fifteen minutes with fifteen threads.
 """
 
 import sys
@@ -50,7 +50,7 @@ EUROPIUM = {
 
 
 def europium(name):
-    """EuO or EuS, with spins of 7/2 and the constants of Passell, Dietrich and Als-Nielsen."""
+    """EuO or EuS, with spins of 7/2 and the constants of El Mendili and Zhitomirsky."""
     side, exchange = {"EuO": (5.14, (1.25, 0.25)), "EuS": (5.97, (0.442, -0.2))}[name]
     return Material(name, fcc(side), [BOLTZMANN * value * 3.5**2 for value in exchange], 7.0)
 
