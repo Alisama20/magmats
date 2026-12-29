@@ -11,6 +11,9 @@ The format is the one of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 - `ground_state` finds the spins with the least energy in a field, and `topological_charge` counts the skyrmions.
 - `palladium_iron_iridium`, a layer of iron with skyrmions.
 - A benchmark of spirals and skyrmions against papers.
+- `quantum_temperatures` finds the real temperature where the order is the one of a classical simulation, with quantum spin waves and without parameters ([#8](https://github.com/Alisama20/magmats/issues/8)).
+- `magnons` gives the energies of the spin waves of any order.
+- A benchmark of the magnetization of EuO, EuS and four metals, and of the critical temperature of five insulators, against measurements.
 
 ### Changed
 

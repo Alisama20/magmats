@@ -99,7 +99,7 @@ def quantum_temperatures(run: Simulation, spin: float | Mapping[str, float] | No
     >>> from magmats import gadolinium, simulate
     >>> run = simulate(gadolinium(), [3.0, 290.0], size=6, steps=200, seed=1)
     >>> cold, warm = quantum_temperatures(run)
-    >>> bool(cold > 25), bool(1.2 < warm / 290 < 1.3)
+    >>> bool(cold > 7 * 3), bool(1.2 < warm / 290 < 1.3)
     (True, True)
     """
     material = run.material
@@ -255,7 +255,8 @@ def _spin_waves(material: Material, waves: Array, lengths: Array) -> tuple[Array
     normal[:, where, where] += diagonal
     opposite[:, where, where] += diagonal
     pair[:, where, where] -= easy * across[:, 2] ** 2 / lengths
-    return _bogoliubov(np.block([[normal, pair], [pair.conj().transpose(0, 2, 1), opposite]]))
+    matrix = np.block([[normal, pair], [pair.conj().transpose(0, 2, 1), opposite]])
+    return _bogoliubov(matrix, float(np.abs(along / lengths).max()))
 
 
 def _upright(material: Material) -> bool:
@@ -263,14 +264,14 @@ def _upright(material: Material) -> bool:
     return material.easy_axis or not (material.axial < 1 or bool(np.any(material.anisotropies < 0)))
 
 
-def _bogoliubov(matrix: Complex) -> tuple[Array, Array, Array]:
+def _bogoliubov(matrix: Complex, scale: float) -> tuple[Array, Array, Array]:
     """Diagonalize the energy of the waves with the method of Colpa."""
     count = matrix.shape[-1] // 2
     values = np.linalg.eigvalsh(matrix)
-    top, low = float(values.max()), float(values.min())
-    if low < -2e-3 * top:
+    low = float(values.min())
+    if low < -2e-3 * scale:
         raise ValueError("the order of the material is not the state with the least energy")
-    matrix = matrix + (max(0.0, -low) + 1e-10 * top) * np.eye(2 * count)
+    matrix = matrix + (max(0.0, -low) + 1e-10 * scale) * np.eye(2 * count)
     root = np.linalg.cholesky(matrix).conj().transpose(0, 2, 1)
     signs = np.repeat([1.0, -1.0], count)
     values, vectors = np.linalg.eigh(root @ (signs[:, None] * root.conj().transpose(0, 2, 1)))

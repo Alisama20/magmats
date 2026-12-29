@@ -14,6 +14,7 @@ Calculations of electrons give the exchange between two atoms. A designer needs 
 
 - **Any order**: ferromagnets, antiferromagnets, ferrimagnets and spirals. The program finds the order by itself.
 - **Skyrmions**: Dzyaloshinskii-Moriya exchange, the state with the least energy, and its topological charge.
+- **Real temperatures**: a correction with quantum spin waves for the magnetization, without parameters, and the energies of the waves.
 - **From first principles**: it reads the files of [TB2J](https://github.com/mailhexu/TB2J).
 - **Materials** ready to use: iron, cobalt, nickel, gadolinium, yttrium iron garnet, a layer of CrI₃ and a layer of iron with skyrmions, with the source of each constant.
 - **Critical temperature** without a guess and with its error, for crystals, layers and films.
@@ -124,6 +125,25 @@ found.charge  # -3: there are three skyrmions in the block
 
 For your own material, give the length of the vectors: `Material("my layer", triangular(2.7), exchange=[10], moment=3, anisotropy=0.5, dmi=[3])`. `read_tb2j("exchange.out", dmi=True)` reads them from a file. The temperature where a spiral ends comes from `curie_temperature`, as in the other magnets.
 
+## Real temperatures
+
+A classical spin can turn by any small angle, so a cold simulation has too much disorder. `quantum_temperatures` counts the quantum spin waves of the material, and gives the real temperature that has the order of each simulation. This is EuO, with constants from neutrons and spins of 7/2:
+
+```python
+from magmats import BOLTZMANN, fcc, quantum_temperatures
+
+exchange = [1.25 * BOLTZMANN * 3.5**2, 0.25 * BOLTZMANN * 3.5**2]  # J S^2, in meV
+oxide = Material("EuO", fcc(5.14), exchange, moment=7)
+
+run = simulate(oxide, temperatures=[9, 26, 47], size=12, seed=1)
+run.order  # 0.94, 0.81 and 0.53 of the largest magnetization
+quantum_temperatures(run)  # 22.2, 40.9 and 62.6 K
+```
+
+<img width="860" alt="Left: magnetization of EuO against temperature. The line of quantum_temperatures goes through the measurements, and the one of the classical spins is below them. Right: the twenty spin waves of yttrium iron garnet, between 0 and 90 millielectronvolts" src="docs/images/quantum.png">
+
+There is nothing to fit: the line on the left comes from the two exchange constants. On the right are the energies of the spin waves of yttrium iron garnet, from `magnons`.
+
 ## Magnetic domains
 
 `simulate` can start from the spins of another simulation. Here a hot layer of CrI₃ gets cold at once, and domains appear and grow:
@@ -183,9 +203,40 @@ The critical temperatures are from [`curie.py`](benchmarks/curie.py).
 
 In Ba₃NbFe₃Si₂O₁₄ I do not get the temperature of the other simulation with the same constants, 21 K, and I do not know why. In MnO and NiO the two programs agree within 3 %. In the layer of iron, the vector in [17] has two digits, and the fields change a lot with it: with 3 % less, the second one is 2.7 T. These rows are from [`spirals.py`](benchmarks/spirals.py).
 
+| Critical temperature of insulators, with S(S + 1) | `magmats` | Other simulation | Measured |
+|---|---|---|---|
+| EuO | 70.23(5) K | 70 K [18] | 69 K [18] |
+| EuS | 15.27(2) K | 15.3 K [18] | 16.2 K [18] |
+| MnF₂ | 69.35(9) K | 69 K [18] | 67.7 K [18] |
+| MnO | 117.8(2) K | 114 K [15] | 120 K [15] |
+| NiO | 635(1) K | 620 K [15] | 525 K [15] |
+
+The constants are the ones of the other simulation.
+
+| Magnetization, mean difference with the measurement | `quantum_temperatures` | Classical |
+|---|---|---|
+| EuO, in kelvin [19] | 0.020 | 0.055 |
+| EuS, in kelvin [19] | 0.071 | 0.104 |
+| Gadolinium, against T / Tc [20] | 0.014 | 0.032 |
+| Iron, against T / Tc [20] | 0.071 | 0.127 |
+| Cobalt, against T / Tc [20] | 0.036 | 0.111 |
+| Nickel, against T / Tc [20] | 0.027 | 0.113 |
+
+The largest magnetization is one. In EuO the difference is below 0.03 up to 60 K, and it grows to 0.09 near the critical temperature, because mine is 1 K higher. In EuS mine is 1.3 K lower than the one of that sample. Iron is the worst: its magnetization is flatter than in any model with fixed spins. The curves of the metals are fits to the measurements with an error below 3 %.
+
+| Stiffness of the spin waves | `magmats` | Known | Source of the known value |
+|---|---|---|---|
+| Yttrium iron garnet | 520 meV Å² | 533 and 580(60) meV Å² | measured [21] |
+| Cobalt, constants from [8] | 668 meV Å² | 663(6) meV Å² | calculation [8] |
+| Iron, constants from [8] | 341 meV Å² | 250(7) meV Å² | calculation [8] |
+| Nickel, constants from [8] | 598 meV Å² | 756(29) meV Å² | calculation [8] |
+
+In the metals this package has ten shells of neighbours, and the calculation has many more. The stiffness needs them, and the critical temperature does not. These rows are from [`quantum.py`](benchmarks/quantum.py).
+
 ## Limits
 
-- The spins are classical vectors. At low temperature the magnetization of a real material falls more slowly than here.
+- The spins are classical vectors. `quantum_temperatures` corrects the magnetization, but not the heat capacity or the magnetic cooling.
+- In metals the spin is not a fixed number, and the correction is only good for the shape of the curve.
 - The block has a whole number of turns of a spiral, so the length of the spiral does not change with the temperature or the field. To find the best length, compare the energies of several blocks.
 - `ground_state` gives the best of its copies. With many states of almost the same energy, there can be a better one.
 - `read_tb2j` does not read the symmetric anisotropic exchange.
@@ -195,7 +246,7 @@ In Ba₃NbFe₃Si₂O₁₄ I do not get the temperature of the other simulation
 
 ## Examples
 
-The [notebook](examples/magmats.ipynb) has a short tour, and it also works [in the browser](https://colab.research.google.com/github/Alisama20/magmats/blob/main/examples/magmats.ipynb). [`magnetization.py`](examples/magnetization.py), [`garnet.py`](examples/garnet.py), [`cooling.py`](examples/cooling.py), [`skyrmions.py`](examples/skyrmions.py) and [`domains.py`](examples/domains.py) make the pictures of this page. They need Matplotlib: `pip install "magmats[examples]"`.
+The [notebook](examples/magmats.ipynb) has a short tour, and it also works [in the browser](https://colab.research.google.com/github/Alisama20/magmats/blob/main/examples/magmats.ipynb). [`magnetization.py`](examples/magnetization.py), [`garnet.py`](examples/garnet.py), [`cooling.py`](examples/cooling.py), [`skyrmions.py`](examples/skyrmions.py), [`quantum.py`](examples/quantum.py) and [`domains.py`](examples/domains.py) make the pictures of this page. They need Matplotlib: `pip install "magmats[examples]"`.
 
 [The method](docs/method.md) explains the equations and the algorithms.
 
@@ -222,6 +273,10 @@ Bugs, questions and new materials are welcome in the [issues](https://github.com
 15. V. R. Pavizhakumari and T. Olsen, *Physical Review B* **111**, 184403 (2025).
 16. I. Sosnowska, T. Peterlin-Neumaier and E. Steichele, *Journal of Physics C* **15**, 4835 (1982).
 17. M. Böttcher, S. Heinze, S. Egorov, J. Sinova and B. Dupé, *New Journal of Physics* **20**, 103014 (2018).
+18. A. El Mendili and M. E. Zhitomirsky, [arXiv:2602.16501](https://arxiv.org/abs/2602.16501) (2026).
+19. I. Kolokolov, V. S. L'vov and A. Pomyalov, *Physical Review B* **111**, 104433 (2025), with the measurements of L. Passell, O. W. Dietrich and J. Als-Nielsen, *Physical Review B* **14**, 4897 (1976).
+20. R. F. L. Evans, U. Atxitia and R. W. Chantrell, *Physical Review B* **91**, 144425 (2015).
+21. Y. Nambu and S. Shamoto, *Journal of the Physical Society of Japan* **90**, 081002 (2021).
 
 ## Author
 

@@ -8,7 +8,7 @@ Each magnetic atom has a spin, a unit vector $`e_i`$. The energy is
 E = -\sum_{i \lt j} J_{ij} \left( e_i^x e_j^x + e_i^y e_j^y + a\, e_i^z e_j^z \right) - \sum_{i \lt j} D_{ij} \cdot (e_i \times e_j) - \sum_i K_i (e_i^z)^2 - \sum_i \mu_i B e_i^z .
 ```
 
-The exchange $`J`$ aligns the neighbours, $`K`$ and $`a`$ make the axis z easy or hard, and $`\mu`$ is the moment of an atom in the field $`B`$. The vector $`D`$ of Dzyaloshinskii and Moriya [12, 13] makes an angle between two neighbours. At an interface it is in the layer and perpendicular to the bond, and in the bulk of some crystals it is along the bond. Each pair is counted once. Some papers count it twice, or use spins of length $`S`$. Then their constants need a factor, two or $`S^2`$. If the constants come from magnons, I use the square of the length of a quantum spin, $`S(S+1)`$, instead of $`S^2`$. This is only an approximation. In BiFeO₃ it makes the temperature 1.4 times higher. With `ising=True` the spins only point up or down.
+The exchange $`J`$ aligns the neighbours, $`K`$ and $`a`$ make the axis z easy or hard, and $`\mu`$ is the moment of an atom in the field $`B`$. The vector $`D`$ of Dzyaloshinskii and Moriya [12, 13] makes an angle between two neighbours. At an interface it is in the layer and perpendicular to the bond, and in the bulk of some crystals it is along the bond. Each pair is counted once. Some papers count it twice, or use spins of length $`S`$. Then their constants need a factor, two or $`S^2`$. If the constants come from magnons, the critical temperature needs the square of the length of a quantum spin, $`S(S+1)`$, instead of $`S^2`$. El Mendili and Zhitomirsky [16] prove that this is the first term of a series in $`1/S(S+1)`$. In BiFeO₃ it makes the temperature 1.4 times higher. With `ising=True` the spins only point up or down.
 
 ## Order
 
@@ -76,6 +76,52 @@ With order it is 2/3. Without order it goes to $`1 - (n + 2) / 3n`$ for $`n`$ co
 
 The error comes from 200 fits with random changes of the size of the errors. It does not have the shift of the crossing in small blocks, which is 0.2 % to 0.4 %.
 
+## Quantum spin waves
+
+A classical spin can turn by any small angle, so at low temperature each wave of spins has the energy $`kT`$. In a real magnet a wave has a number of quanta of energy $`E(q)`$, and in a cold magnet there are few of them. This is why the magnetization of a cold simulation falls like $`T`$, and the measured one like $`T^{3/2}`$, the law of Bloch.
+
+`magnons` gives $`E(q)`$ at zero temperature. Each spin has the length $`S`$, half of its moment in Bohr magnetons, and small quantum turns around its direction in the order of the material. With one atom in each cell of a ferromagnet
+
+```math
+E(q) = \frac{1}{S} \sum_j J_{0j} \left( 1 - \cos q \cdot r_j \right) + \frac{2K}{S} .
+```
+
+In the other orders the waves of all the atoms of the pattern mix, and the energies come from the transformation of Bogoliubov with the method of Colpa [17].
+
+`quantum_temperatures` looks for the temperature where the quantum waves make the same disorder as the simulation. A simulation at the temperature $`T_c`$ has the order $`m`$. With disorder the waves are softer, and I use $`m E(q)`$ for their energies.
+
+1. The mean of a classical spin with these waves is the function of Langevin, $`L(x) = \coth x - 1/x`$, with
+
+```math
+\frac{1}{x} = \frac{k T_c}{S} \left\langle \frac{1}{m E(q)} \right\rangle_q .
+```
+
+2. At the real temperature $`T`$ the number of quanta for each atom is
+
+```math
+\Phi(T) = \left\langle \frac{1}{e^{m E(q) / kT} - 1} \right\rangle_q ,
+```
+
+and the mean of a quantum spin with them is the formula of Callen [18]:
+
+```math
+C(\Phi) = \frac{(S - \Phi) (1 + \Phi)^{2S+1} + (S + 1 + \Phi) \Phi^{2S+1}}{S \left[ (1 + \Phi)^{2S+1} - \Phi^{2S+1} \right]} .
+```
+
+3. $`T`$ is the solution of $`C(\Phi(T)) = L(x)`$.
+
+There are no parameters to fit, and the limits are correct:
+
+- For a long spin both formulas are the same, and $`T = T_c`$.
+- In a cold ferromagnet $`C = 1 - \Phi / S`$, which is the law of Bloch.
+- Near the critical temperature $`T = T_c (S + 1) / S`$, which is the rule of [16].
+
+An antiferromagnet has quanta at zero temperature too, and $`\Phi`$ includes them. Then the coldest simulations have more order than the real material at any temperature, and the result is a NaN. If there are several kinds of atoms, each one has its $`x`$ and its $`\Phi`$, and the means over all the atoms are equal.
+
+The mean over $`q`$ is an integral with more points near zero, where the energies are small. In a simple cubic crystal it gives the integral of Watson, 1.5164, with an error of 0.01 %.
+
+The method needs constants for spins of length $`S`$. In a metal the constants of first principles give a good critical temperature without the last factor, and there only $`T`$ divided by its value at the critical temperature has a meaning. The constants of yttrium iron garnet in this package are $`J S (S + 1)`$, with the $`J`$ of Cherepanov, Kolokolov and L'vov [19] and $`S = 5/2`$, so its critical temperature already has the factor. For its waves use `magnons(material, waves, spin=3.5)`, which gives the energies with $`J S`$.
+
 ## Magnetic cooling
 
 The entropy falls when a field aligns the spins. The relation of Maxwell gives the change,
@@ -134,6 +180,9 @@ The constants of [7] and [15] and the ones of TB2J [11] count each pair twice, s
 - The anisotropy that ends a long spiral, against the energy of two walls.
 - Topological charge of a skyrmion and of the opposite one in three lattices.
 - Cooling of free spins against the function of Langevin.
+- Spin waves of a ferromagnet, an antiferromagnet, spins at 120 degrees and a spiral with $`D`$ against exact formulas, and the stiffness of the garnet against the one of [20].
+- The part of the spin that four antiferromagnets lose at zero temperature.
+- The three limits of the real temperature.
 - The error against the spread of 60 simulations.
 - The compiled code against the same code in Python.
 
@@ -154,3 +203,8 @@ The constants of [7] and [15] and the ones of TB2J [11] count each pair twice, s
 13. T. Moriya, *Physical Review* **120**, 91 (1960).
 14. B. Berg and M. Lüscher, *Nuclear Physics B* **190**, 412 (1981).
 15. M. Böttcher, S. Heinze, S. Egorov, J. Sinova and B. Dupé, *New Journal of Physics* **20**, 103014 (2018).
+16. A. El Mendili and M. E. Zhitomirsky, [arXiv:2602.16501](https://arxiv.org/abs/2602.16501) (2026).
+17. J. H. P. Colpa, *Physica A* **93**, 327 (1978).
+18. H. B. Callen, *Physical Review* **130**, 890 (1963).
+19. V. Cherepanov, I. Kolokolov and V. L'vov, *Physics Reports* **229**, 81 (1993).
+20. C. M. Srivastava and R. Aiyar, *Journal of Physics C* **20**, 1119 (1987).
