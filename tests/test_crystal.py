@@ -46,7 +46,7 @@ def test_number_of_neighbours(make, numbers):
 def test_each_bond_goes_both_ways(make, numbers):
     material = Material("test", make(), [3.0, 2.0])
     size = 5
-    neighbours, planar, axial = material.table((size,) * material.crystal.dimension)
+    neighbours, planar, axial, _ = material.table((size,) * material.crystal.dimension)
     atoms = size**material.crystal.dimension * material.crystal.atoms
     assert neighbours.shape == (atoms, sum(numbers[:2]))
     matrix = np.zeros((atoms, atoms))
@@ -60,7 +60,7 @@ def test_each_bond_goes_both_ways(make, numbers):
 
 
 def test_the_block_has_the_shape_that_it_is_given():
-    neighbours, _, _ = Material("test", hcp(), [1.0]).table((3, 4, 5))
+    neighbours, *_ = Material("test", hcp(), [1.0]).table((3, 4, 5))
     assert len(neighbours) == 2 * 3 * 4 * 5
 
 
@@ -95,8 +95,8 @@ def test_gap_of_the_magnons_of_chromium_triiodide():
             "antiferromagnet",
             [(0, 0, 0.5), (0, 0.5, 0.5)],
         ),
-        # The spins of a triangle cannot be opposite to each other, so they make angles of 120.
-        (Material("test", triangular(), [-1.0]), "other", None),
+        # The spins of a triangle cannot be opposite to each other, and these ones cannot turn.
+        (Material("test", triangular(), [-1.0], ising=True), "other", None),
         (Material("test", cubic(), [0.0]), "none", [(0, 0, 0)]),
         (yttrium_iron_garnet(), "ferrimagnet", [(0, 0, 0)]),
     ],
@@ -151,7 +151,7 @@ def test_positions_across_a_layer():
 
 def test_a_film_has_fewer_neighbours_at_its_surfaces():
     thin = film(Material("test", cubic(2.0), [1.0], moment=3), 4)
-    neighbours, planar, _ = thin.table((5, 5))
+    neighbours, planar, *_ = thin.table((5, 5))
     assert neighbours.shape == (100, 6)
     np.testing.assert_allclose((planar * BOLTZMANN).sum(axis=1), [5, 6, 6, 5])
     np.testing.assert_allclose(thin.crystal.places[:, 2], [0, 2, 4, 6])

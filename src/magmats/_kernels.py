@@ -2,7 +2,8 @@
 
 The energy is in kelvin, and each spin is a unit vector. An Ising spin has only the component z.
 The atoms of a cell are together, so the atom ``i`` of the block is the atom ``i % cell`` of its
-cell. The exchange, the anisotropy and the field have one row for each atom of the cell.
+cell. The exchange, the anisotropy and the field have one row for each atom of the cell. ``twist``
+has the Dzyaloshinskii-Moriya vectors, or no columns if there are none.
 """
 
 import numpy as np
@@ -10,7 +11,7 @@ from numba import njit, prange
 
 
 @njit(cache=True)
-def _local_field(spins, i, c, neighbours, planar, axial, field):
+def _local_field(spins, i, c, neighbours, planar, axial, twist, field):
     """Field on a spin, the atom ``c`` of its cell, from its neighbours and from outside."""
     x = y = 0.0
     z = field[c]
@@ -19,6 +20,12 @@ def _local_field(spins, i, c, neighbours, planar, axial, field):
         x += planar[c, k] * spins[j, 0]
         y += planar[c, k] * spins[j, 1]
         z += axial[c, k] * spins[j, 2]
+    for k in range(twist.shape[1]):
+        j = neighbours[i, k]
+        dx, dy, dz = twist[c, k]
+        x += spins[j, 1] * dz - spins[j, 2] * dy
+        y += spins[j, 2] * dx - spins[j, 0] * dz
+        z += spins[j, 0] * dy - spins[j, 1] * dx
     return x, y, z
 
 
@@ -34,13 +41,13 @@ def _random_direction(ising, uniaxial):
 
 
 @njit(cache=True)
-def _heat_bath(spins, neighbours, planar, axial, anisotropy, field, beta, ising):
+def _heat_bath(spins, neighbours, planar, axial, twist, anisotropy, field, beta, ising):
     """Give each spin a new direction with its probability at this temperature."""
     change = 0.0
     c = -1
     for i in range(len(spins)):
         c = c + 1 if c + 1 < len(planar) else 0
-        x, y, z = _local_field(spins, i, c, neighbours, planar, axial, field)
+        x, y, z = _local_field(spins, i, c, neighbours, planar, axial, twist, field)
         sx, sy, sz = spins[i]
         if ising:
             new = 1.0 if np.random.random() * (1 + np.exp(-2 * beta * z)) < 1 else -1.0
@@ -77,13 +84,13 @@ def _heat_bath(spins, neighbours, planar, axial, anisotropy, field, beta, ising)
 
 
 @njit(cache=True)
-def _metropolis(spins, neighbours, planar, axial, anisotropy, field, beta, ising):
+def _metropolis(spins, neighbours, planar, axial, twist, anisotropy, field, beta, ising):
     """Propose a new direction for each spin, and accept it with the rule of Metropolis."""
     change = 0.0
     c = -1
     for i in range(len(spins)):
         c = c + 1 if c + 1 < len(planar) else 0
-        x, y, z = _local_field(spins, i, c, neighbours, planar, axial, field)
+        x, y, z = _local_field(spins, i, c, neighbours, planar, axial, twist, field)
         sx, sy, sz = spins[i]
         if ising:
             nx, ny, nz = 0.0, 0.0, -sz
@@ -99,13 +106,13 @@ def _metropolis(spins, neighbours, planar, axial, anisotropy, field, beta, ising
 
 
 @njit(cache=True)
-def _reflect(spins, neighbours, planar, axial, anisotropy, field, beta):
+def _reflect(spins, neighbours, planar, axial, twist, anisotropy, field, beta):
     """Turn each spin half a circle around its field, which costs no exchange energy."""
     change = 0.0
     c = -1
     for i in range(len(spins)):
         c = c + 1 if c + 1 < len(planar) else 0
-        x, y, z = _local_field(spins, i, c, neighbours, planar, axial, field)
+        x, y, z = _local_field(spins, i, c, neighbours, planar, axial, twist, field)
         size = x * x + y * y + z * z
         if size < 1e-12:
             continue
@@ -122,7 +129,7 @@ def _reflect(spins, neighbours, planar, axial, anisotropy, field, beta):
 
 @njit(cache=True)
 def _cluster(spins, neighbours, planar, axial, beta, ising, uniaxial, stack, turn, now):
-    """Reflect one cluster of Wolff. It is only valid without a field.
+    """Reflect one cluster of Wolff, without a field or Dzyaloshinskii-Moriya exchange.
 
     It gives the change of the energy and the number of spins. ``turn`` has the number of the last
     cluster of each spin, and ``now`` is the one of this.
@@ -160,16 +167,69 @@ def _cluster(spins, neighbours, planar, axial, beta, ising, uniaxial, stack, tur
 
 
 @njit(cache=True)
-def energy(spins, neighbours, planar, axial, anisotropy, field):
+def energy(spins, neighbours, planar, axial, twist, anisotropy, field):
     """Energy of all the spins."""
     out = 0.0
     outside = np.zeros(len(field))
     for i in range(len(spins)):
         c = i % len(planar)
-        x, y, z = _local_field(spins, i, c, neighbours, planar, axial, outside)
+        x, y, z = _local_field(spins, i, c, neighbours, planar, axial, twist, outside)
         sx, sy, sz = spins[i]
         out -= 0.5 * (x * sx + y * sy + z * sz) + field[c] * sz + anisotropy[c] * sz * sz
     return out
+
+
+@njit(cache=True)
+def _align(spins, neighbours, planar, axial, twist, anisotropy, field, ising):
+    """Turn each spin to its field, and a bit more. It gives the largest change of a spin."""
+    most = 0.0
+    c = -1
+    for i in range(len(spins)):
+        c = c + 1 if c + 1 < len(planar) else 0
+        x, y, z = _local_field(spins, i, c, neighbours, planar, axial, twist, field)
+        sx, sy, sz = spins[i]
+        if ising:
+            new = np.sign(z) if z else sz
+            most = max(most, abs(new - sz))
+            spins[i, 2] = new
+            continue
+        # The part of the crystal, written so that a step never raises the energy.
+        if anisotropy[c] > 0:
+            z += 2 * anisotropy[c] * sz
+        else:
+            x -= 2 * anisotropy[c] * sx
+            y -= 2 * anisotropy[c] * sy
+        size = np.sqrt(x * x + y * y + z * z)
+        if size < 1e-12:
+            continue
+        x, y, z = 1.8 * x / size - 0.8 * sx, 1.8 * y / size - 0.8 * sy, 1.8 * z / size - 0.8 * sz
+        size = np.sqrt(x * x + y * y + z * z)
+        x, y, z = x / size, y / size, z / size
+        most = max(most, abs(x - sx), abs(y - sy), abs(z - sz))
+        spins[i, 0], spins[i, 1], spins[i, 2] = x, y, z
+    return most
+
+
+@njit(cache=True, parallel=True)
+def cool(
+    spins, neighbours, planar, axial, twist, anisotropy, field, hot, cold, ising, steps, seeds,
+    energies,
+):  # fmt: skip
+    """Cool each copy from one temperature to another, and then let its spins relax."""
+    for r in prange(len(spins)):
+        np.random.seed(seeds[r])
+        own = spins[r]
+        for step in range(steps):
+            beta = 1 / (hot * (cold / hot) ** (step / steps))
+            args = (neighbours, planar, axial, twist, anisotropy, field, beta)
+            _heat_bath(own, *args, ising)
+            if not ising:
+                _reflect(own, *args)
+        for _ in range(20000):
+            change = _align(own, neighbours, planar, axial, twist, anisotropy, field, ising)
+            if change < 1e-8:
+                break
+        energies[r] = energy(own, neighbours, planar, axial, twist, anisotropy, field)
 
 
 @njit(cache=True, fastmath=True)
@@ -186,7 +246,7 @@ def measure(spins, weights, out):
 
 @njit(cache=True, parallel=True)
 def run(
-    spins, neighbours, planar, axial, anisotropy, moments, fields, temperatures, ising, rule,
+    spins, neighbours, planar, axial, twist, anisotropy, moments, fields, temperatures, ising, rule,
     turns, clusters, warm, steps, seeds, weights, series,
 ):  # fmt: skip
     """Simulate each copy at its temperature and field, and save its energy and sums."""
@@ -197,8 +257,8 @@ def run(
         beta, field = 1 / temperatures[r], fields[r] * moments
         stack = np.empty(len(own), dtype=np.int64)
         turn = np.zeros(len(own), dtype=np.int64)
-        now = energy(own, neighbours, planar, axial, anisotropy, field)
-        args = (neighbours, planar, axial, anisotropy, field, beta)
+        now = energy(own, neighbours, planar, axial, twist, anisotropy, field)
+        args = (neighbours, planar, axial, twist, anisotropy, field, beta)
         # The number of clusters in a step comes from the first half of the warming, and then it
         # is constant. To stop at a number of spins instead would favour the large clusters.
         count, turned, seen = 1, 0, 0

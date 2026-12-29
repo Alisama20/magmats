@@ -12,9 +12,10 @@ Calculations of electrons give the exchange between two atoms. A designer needs 
 
 <img width="860" alt="Magnetization of cobalt, iron, gadolinium and chromium triiodide against temperature. It falls to zero at the measured Curie temperatures" src="docs/images/magnetization.png">
 
-- **Any magnet with parallel or opposite spins**: ferromagnets, antiferromagnets and ferrimagnets. The program finds the order by itself.
+- **Any order**: ferromagnets, antiferromagnets, ferrimagnets and spirals. The program finds the order by itself.
+- **Skyrmions**: Dzyaloshinskii-Moriya exchange, the state with the least energy, and its topological charge.
 - **From first principles**: it reads the files of [TB2J](https://github.com/mailhexu/TB2J).
-- **Materials** ready to use: iron, cobalt, nickel, gadolinium, yttrium iron garnet and a layer of CrI₃, with the source of each constant.
+- **Materials** ready to use: iron, cobalt, nickel, gadolinium, yttrium iron garnet, a layer of CrI₃ and a layer of iron with skyrmions, with the source of each constant.
 - **Critical temperature** without a guess and with its error, for crystals, layers and films.
 - **Magnetic cooling**: change of entropy, rise of the temperature and refrigerant capacity.
 - **Compared with papers**: each result in the [table](#accuracy) has a reference.
@@ -105,6 +106,24 @@ If you know the Curie temperature of a material from a measurement, but not its 
 
 <img width="700" alt="Change of entropy and rise of the temperature of gadolinium against temperature, for fields of 1, 2 and 5 tesla. The maximum is at the Curie temperature" src="docs/images/cooling.png">
 
+## Spirals and skyrmions
+
+Near a heavy metal, or in a crystal without a centre of symmetry, two neighbours prefer a small angle between them. This is the Dzyaloshinskii-Moriya exchange. The spins make a spiral, and in a field they can make skyrmions: small round knots that are candidates for memories.
+
+```python
+from magmats import ground_state, palladium_iron_iridium
+
+layer = palladium_iron_iridium()  # one layer of iron on iridium, with palladium on top
+layer.order.name, layer.order.period  # a spiral with a turn in 47 angstrom
+
+found = ground_state(layer, field=2.3, size=35, seed=1)
+found.charge  # -3: there are three skyrmions in the block
+```
+
+<img width="860" alt="Three pictures of a layer of iron. Without a field there are stripes, at 2.3 tesla there is a lattice of round skyrmions, and at 3.5 tesla there is a skyrmion alone in a layer that points up" src="docs/images/skyrmions.png">
+
+For your own material, give the length of the vectors: `Material("my layer", triangular(2.7), exchange=[10], moment=3, anisotropy=0.5, dmi=[3])`. `read_tb2j("exchange.out", dmi=True)` reads them from a file. The temperature where a spiral ends comes from `curie_temperature`, as in the other magnets.
+
 ## Magnetic domains
 
 `simulate` can start from the spins of another simulation. Here a hot layer of CrI₃ gets cold at once, and domains appear and grow:
@@ -150,18 +169,33 @@ These blocks have 16000 atoms (`size=20`). The result at 5 T is 14 % low. Anothe
 
 The critical temperatures are from [`curie.py`](benchmarks/curie.py).
 
+| Spirals and skyrmions | `magmats` | Known | Source of the known value |
+|---|---|---|---|
+| Layers of triangles with opposite spins, critical temperature | 0.9520(9) | 0.957 | simulation [14] |
+| Ba₃NbFe₃Si₂O₁₄, cells in one turn | 7.01 | 7 | measured [15] |
+| Ba₃NbFe₃Si₂O₁₄, critical temperature with S(S + 1) | 27.4 K | 27 K | measured [15] |
+| The same | 27.4 K | 21 K | simulation [15] |
+| BiFeO₃, length of one turn, constants from [6] | 161 nm | 62 nm | measured [16] |
+| Iron on iridium, length of one turn | 4.68 nm | 4.5 nm | simulation [17] |
+| Iron on iridium, field of the first skyrmions | 1.80 T | 1.6 T | simulation [17] |
+| Iron on iridium, field without skyrmions | 3.00 T | 2.6 T | simulation [17] |
+| Iron on iridium, maximum of the heat capacity | 215(1) K | 214 K | simulation [17] |
+
+In Ba₃NbFe₃Si₂O₁₄ I do not get the temperature of the other simulation with the same constants, 21 K, and I do not know why. In MnO and NiO the two programs agree within 3 %. In the layer of iron, the vector in [17] has two digits, and the fields change a lot with it: with 3 % less, the second one is 2.7 T. These rows are from [`spirals.py`](benchmarks/spirals.py).
+
 ## Limits
 
 - The spins are classical vectors. At low temperature the magnetization of a real material falls more slowly than here.
-- The order has to repeat in one or two cells. The program recognizes other orders, such as spirals, but it does not give their temperature.
-- There is no Dzyaloshinskii-Moriya exchange, and `read_tb2j` only reads the isotropic part.
+- The block has a whole number of turns of a spiral, so the length of the spiral does not change with the temperature or the field. To find the best length, compare the energies of several blocks.
+- `ground_state` gives the best of its copies. With many states of almost the same energy, there can be a better one.
+- `read_tb2j` does not read the symmetric anisotropic exchange.
 - The atoms have fixed places, so there are no random alloys yet.
 - The number of steps is not a time. For the dynamics of the spins use [VAMPIRE](https://vampire.york.ac.uk/), [Spirit](https://spirit-code.github.io/), [UppASD](https://github.com/UppASD/UppASD) or [Sunny](https://github.com/SunnySuite/Sunny.jl).
 - There is no force between dipoles, so the size of the domains is not the one of a real layer.
 
 ## Examples
 
-The [notebook](examples/magmats.ipynb) has a short tour, and it also works [in the browser](https://colab.research.google.com/github/Alisama20/magmats/blob/main/examples/magmats.ipynb). [`magnetization.py`](examples/magnetization.py), [`garnet.py`](examples/garnet.py), [`cooling.py`](examples/cooling.py) and [`domains.py`](examples/domains.py) make the pictures of this page. They need Matplotlib: `pip install "magmats[examples]"`.
+The [notebook](examples/magmats.ipynb) has a short tour, and it also works [in the browser](https://colab.research.google.com/github/Alisama20/magmats/blob/main/examples/magmats.ipynb). [`magnetization.py`](examples/magnetization.py), [`garnet.py`](examples/garnet.py), [`cooling.py`](examples/cooling.py), [`skyrmions.py`](examples/skyrmions.py) and [`domains.py`](examples/domains.py) make the pictures of this page. They need Matplotlib: `pip install "magmats[examples]"`.
 
 [The method](docs/method.md) explains the equations and the algorithms.
 
@@ -184,6 +218,10 @@ Bugs, questions and new materials are welcome in the [issues](https://github.com
 11. J. Jeong et al., *Physical Review Letters* **108**, 077202 (2012).
 12. N. T. M. Duc, H. Srikanth and M.-H. Phan, *Science and Technology of Advanced Materials* **26**, 2546287 (2025).
 13. L. Patra and B. Liao, *Physical Review Letters* **131**, 066703 (2023).
+14. V. T. Ngo and H. T. Diep, *Physical Review E* **78**, 031119 (2008).
+15. V. R. Pavizhakumari and T. Olsen, *Physical Review B* **111**, 184403 (2025).
+16. I. Sosnowska, T. Peterlin-Neumaier and E. Steichele, *Journal of Physics C* **15**, 4835 (1982).
+17. M. Böttcher, S. Heinze, S. Egorov, J. Sinova and B. Dupé, *New Journal of Physics* **20**, 103014 (2018).
 
 ## Author
 

@@ -101,8 +101,9 @@ def test_gadolinium():
     ("wrong", "message"),
     [
         (lambda: curie_temperature(Material("test", cubic(), [0.0])), "without exchange"),
-        (lambda: curie_temperature(Material("test", triangular(), [-1.0])), "pattern"),
+        (lambda: curie_temperature(Material("test", triangular(), [-1.0])), "spiral"),
         (lambda: curie_temperature(Material("test", square(), [1.0])), "easy axis"),
+        (lambda: curie_temperature(Material("test", triangular(), [-1.0], ising=True)), "many"),
         (lambda: curie_temperature(gadolinium(), size=1), "size"),
         (lambda: calibrate(gadolinium(), -5), "positive"),
         (lambda: cooling(gadolinium(), [300, 200], 2), "increase"),

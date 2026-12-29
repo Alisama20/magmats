@@ -26,9 +26,11 @@ from .material import (
     gadolinium,
     iron,
     nickel,
+    palladium_iron_iridium,
     yttrium_iron_garnet,
 )
 from .simulate import Simulation, simulate
+from .textures import GroundState, ground_state, topological_charge
 
 __version__ = "0.2.0"
 
@@ -39,6 +41,7 @@ __all__ = [
     "Cooling",
     "Crystal",
     "Curie",
+    "GroundState",
     "Material",
     "Order",
     "Simulation",
@@ -54,13 +57,16 @@ __all__ = [
     "film",
     "gadolinium",
     "garnet",
+    "ground_state",
     "hcp",
     "honeycomb",
     "iron",
     "nickel",
+    "palladium_iron_iridium",
     "read_tb2j",
     "simulate",
     "square",
+    "topological_charge",
     "triangular",
     "yttrium_iron_garnet",
 ]
