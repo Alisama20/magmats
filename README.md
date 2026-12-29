@@ -222,7 +222,7 @@ The constants are the ones of the other simulation.
 | Cobalt, against T / Tc [20] | 0.036 | 0.111 |
 | Nickel, against T / Tc [20] | 0.027 | 0.113 |
 
-The largest magnetization is one. In EuO the difference is below 0.03 up to 60 K, and it grows to 0.09 near the critical temperature, because mine is 1 K higher. In EuS mine is 1.3 K lower than the one of that sample. Iron is the worst: its magnetization is flatter than in any model with fixed spins. The curves of the metals are fits to the measurements with an error below 3 %.
+The largest magnetization is one. In EuO the difference is below 0.03 up to 60 K, and it grows to 0.09 near the critical temperature, because mine is 1 K higher. In EuS mine is 1.3 K lower than the one of that sample. Iron is the worst of the metals, as in the fits of [20], because its measured curve is flatter. The curves of the metals are fits to the measurements with an error below 3 %.
 
 | Stiffness of the spin waves | `magmats` | Known | Source of the known value |
 |---|---|---|---|
