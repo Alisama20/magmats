@@ -258,7 +258,7 @@ In these crystals a classical simulation gives the same for equal and opposite s
 | MnO | 114.6(2) K | 117.5 K | 114 K [15] | 120 K [15] |
 | NiO | 601(2) K | 634 K | 620 K [15] | 525 K [15] |
 
-The constants are the ones of the other simulation. The dipoles explain EuS. In EuO they are 3 K too much, so its constants would have to be about 5 % smaller. In NiO there are still 70 K that the simulation does not explain. If the fit of the constants to the neutrons uses the simplest theory of spin waves, they are 5 % too large for a spin of 1. Also, a calculation finds that the exchange of NiO gets weaker when the crystal is hot [23], and here it is constant.
+The constants are the ones of the other simulation. The dipoles explain EuS. In EuO they are 3 K too much, so its constants would have to be about 5 % smaller. In NiO there are still 76 K that the simulation does not explain. If the fit of the constants to the neutrons uses the simplest theory of spin waves, they are 5 % too large for a spin of 1. Also, a calculation finds that the exchange of NiO gets weaker when the crystal is hot [23], and here it is constant.
 
 | Dipoles | `magmats` | Known | Source of the known value |
 |---|---|---|---|
