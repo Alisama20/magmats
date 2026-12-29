@@ -20,17 +20,23 @@ _BOND = re.compile(
 )
 
 
-def read_tb2j(path: str | PathLike[str], **options: Any) -> Material:
+_VECTOR = re.compile(rf"DMI:\s*\(\s*({_NUMBER})\s+({_NUMBER})\s+({_NUMBER})\s*\)")
+
+
+def read_tb2j(path: str | PathLike[str], *, dmi: bool = False, **options: Any) -> Material:
     r"""Read the exchange that TB2J calculates from first principles.
 
     TB2J counts each pair of atoms twice, and this package once, so the constants here are two
-    times the ones of the file. The spins are unit vectors in both. Only the isotropic exchange
-    is read. If the file has no exchange in a direction, the material is a layer.
+    times the ones of the file. The spins are unit vectors in both. The symmetric anisotropic
+    exchange is not read. If the file has no exchange in a direction, the material is a layer.
 
     Parameters
     ----------
     path
         File ``exchange.out`` of TB2J.
+    dmi
+        Whether to read also the vectors of the Dzyaloshinskii-Moriya exchange. They have the
+        noise of the calculation, and even weak ones can turn the order into a long spiral.
     options
         Attributes of `Material` that are not in the file, such as ``anisotropy`` or ``mass``.
         They can also change ``moment`` or ``name``.
@@ -52,10 +58,19 @@ def read_tb2j(path: str | PathLike[str], **options: Any) -> Material:
         raise ValueError(f"{path} is not a file exchange.out of TB2J")
     vectors = np.array(cell[1].split(), dtype=float).reshape(3, 3)
     atoms = {name: np.array(numbers.split(), dtype=float) for name, numbers in _ATOM.findall(head)}
-    pairs = {
-        (one, other, (int(a), int(b), int(c))): float(value)
-        for one, other, a, b, c, value in _BOND.findall(tail)
-    }
+    pairs, twists = {}, {}
+    rows = list(_BOND.finditer(tail))
+    ends = [row.start() for row in rows[1:]] + [len(tail)]
+    for row, end in zip(rows, ends, strict=False):
+        one, other, a, b, c, value = row.groups()
+        pairs[one, other, (int(a), int(b), int(c))] = float(value)
+        if dmi:
+            found_vector = _VECTOR.search(tail, row.end(), end)
+            if found_vector is None:
+                raise ValueError(f"{path} has bonds without Dzyaloshinskii-Moriya exchange")
+            twists[one, other, (int(a), int(b), int(c))] = np.array(
+                found_vector.groups(), dtype=float
+            )
     names = [name for name in atoms if any(name in pair[:2] for pair in pairs)]
     if not pairs or {name for pair in pairs for name in pair[:2]} != set(names):
         raise ValueError(f"{path} has bonds between unknown atoms, or no bonds")
@@ -79,6 +94,12 @@ def read_tb2j(path: str | PathLike[str], **options: Any) -> Material:
         if back is not None and abs(back - value) > 0.01 * abs(value) + 1e-3:
             raise ValueError(f"the exchange of {one} and {other} depends on the direction")
         if back is None or bond[:3] < bond.reverse[:3]:
+            if dmi:
+                vector = twists[one, other, where]
+                if back is not None:
+                    vector = (vector - twists[other, one, (-where[0], -where[1], -where[2])]) / 2
+                x, y, z = (2 * vector).tolist()
+                bond = bond._replace(dmi=(x, y, z))
             bonds.append(bond)
 
     # Three numbers after the charge are the components of the moment, and one is its value.

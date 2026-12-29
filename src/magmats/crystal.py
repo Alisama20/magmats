@@ -24,17 +24,22 @@ class Bond(NamedTuple):
         Cell of the second atom, if the first one is in the cell 0.
     exchange
         Exchange in meV.
+    dmi
+        Vector of the Dzyaloshinskii-Moriya exchange in meV, from the first atom to the second.
     """
 
     start: int
     end: int
     cell: tuple[int, ...]
     exchange: float
+    dmi: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
     @property
     def reverse(self) -> Bond:
         """The same bond from the other end."""
-        return Bond(self.end, self.start, tuple(-n for n in self.cell), self.exchange)
+        x, y, z = self.dmi
+        cell = tuple(-n for n in self.cell)
+        return Bond(self.end, self.start, cell, self.exchange, (-x, -y, -z))
 
 
 @dataclass(frozen=True)
@@ -217,13 +222,40 @@ def _bond(start: int, end: int, cell: NDArray[np.int64], value: float) -> Bond:
     return Bond(int(start), int(end), tuple(int(n) for n in cell), float(value))
 
 
+def add_dmi(
+    crystal: Crystal, bonds: Sequence[Bond], values: Sequence[float], axis: str
+) -> tuple[Bond, ...]:
+    """Give the bonds of the first shells a Dzyaloshinskii-Moriya vector of some length.
+
+    ``axis`` is ``"bulk"`` for a vector along the bond, and ``"interface"`` for one that is
+    perpendicular to the bond and to the axis z.
+    """
+    found = {bond[:3]: bond for bond in bonds}
+    for one in bonds_by_shells(crystal, values):
+        if one[:3] not in found:
+            # Each pair is once in the bonds, and here it comes from both ends.
+            if one.reverse[:3] in found or one[:3] > one.reverse[:3]:
+                continue
+            found[one[:3]] = one._replace(exchange=0.0)
+        ends = np.array(crystal.positions)
+        cell = np.pad(np.array(one.cell, dtype=float), (0, 3 - crystal.dimension))
+        along = (cell + ends[one.end] - ends[one.start]) @ crystal._frame()
+        along /= np.linalg.norm(along)
+        if axis == "interface":
+            along = np.array([-along[1], along[0], 0.0])
+        x, y, z = (one.exchange * along).tolist()
+        found[one[:3]] = found[one[:3]]._replace(dmi=(x, y, z))
+    return tuple(found.values())
+
+
 def neighbour_table(
     crystal: Crystal, shape: Sequence[int], bonds: Sequence[Bond]
-) -> tuple[NDArray[np.int32], NDArray[np.float64]]:
+) -> tuple[NDArray[np.int32], NDArray[np.float64], NDArray[np.float64]]:
     """Neighbours of each atom in a block of cells whose ends are joined, and their exchange.
 
-    ``bonds`` has each bond from one end. The exchange has a row for each atom of the cell. The
-    atoms with fewer neighbours than others have themselves in the free places, without exchange.
+    ``bonds`` has each bond from one end. The exchange and the Dzyaloshinskii-Moriya vectors have
+    a row for each atom of the cell. The atoms with fewer neighbours than others have themselves
+    in the free places, without exchange.
     """
     size, atoms = np.array(shape), crystal.atoms
     groups: list[list[Bond]] = [[] for _ in range(atoms)]
@@ -236,13 +268,13 @@ def neighbour_table(
     index = np.arange(np.prod(size) * atoms).reshape(*size, atoms)
     grid = np.stack(np.meshgrid(*(np.arange(n) for n in size), indexing="ij"), axis=-1)
     table = np.repeat(index[..., None], width, axis=-1).astype(np.int32)
-    exchange = np.zeros((atoms, width))
+    exchange, dmi = np.zeros((atoms, width)), np.zeros((atoms, width, 3))
     for start, group in enumerate(groups):
         for k, bond in enumerate(group):
             there = (grid + np.array(bond.cell)) % size
             table[..., start, k] = index[(*np.moveaxis(there, -1, 0), bond.end)]
-            exchange[start, k] = bond.exchange
-    return table.reshape(-1, width), exchange
+            exchange[start, k], dmi[start, k] = bond.exchange, bond.dmi
+    return table.reshape(-1, width), exchange, dmi
 
 
 def chain(a: float = 1.0) -> Crystal:

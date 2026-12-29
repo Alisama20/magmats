@@ -33,8 +33,9 @@ class Simulation:
         Number of magnetic atoms in the block.
     steps
         Energy in kelvin and sums of the spins, for each copy and step. The first sum is the
-        moment in Bohr magnetons. Then there is one for each pattern of the order, and if there
-        is only one pattern, one for each kind of atom.
+        moment in Bohr magnetons. Then there is one for each pattern of the order, or two if it
+        is a spiral. If there is only one pattern without turns, there is one for each kind of
+        atom.
     spins
         Spins at the end, for each copy.
     """
@@ -82,7 +83,7 @@ class Simulation:
         """How much the spins follow the pattern of the material, from zero to one.
 
         It is the relative magnetization of a ferromagnet, and it also works without a net
-        moment.
+        moment, such as in an antiferromagnet or in a spiral.
         """
         return self._estimate(lambda m: m[7])[0]
 
@@ -99,7 +100,7 @@ class Simulation:
         """
         kinds = _kinds(self.material)
         if self.steps.shape[-1] != 7 + 3 * len(kinds):
-            raise ValueError("the material has several equivalent patterns")
+            raise ValueError("the material has a spiral or several equivalent patterns")
         moments = dict(zip(self.material.crystal.kinds, self.material.moments, strict=True))
         return {
             kind: moments[kind] * self._estimate(lambda m, k=k: m[8 + k])[0]
@@ -150,16 +151,54 @@ class Simulation:
 
 def _kinds(material: Material) -> list[str]:
     """Kinds of atoms that have their own sum."""
-    return list(dict.fromkeys(material.crystal.kinds)) if len(material.order.waves) == 1 else []
+    if len(material.order.waves) > 1 or material.order.name == "spiral":
+        return []
+    return list(dict.fromkeys(material.crystal.kinds))
+
+
+def _spiral_weights(material: Material, shape: tuple[int, ...], cells: Array) -> list[Array]:
+    """Two weights for each wave of a spiral, a quarter of a turn away from each other."""
+    waves = np.round(np.array(material.order.waves) * shape) / shape
+    amplitudes = material.order.amplitudes
+    if not material.twisted:
+        # The angles between the atoms of the cell change with the wave, and so does the block.
+        amplitudes = amplitudes.copy()
+        for wave in np.unique(waves, axis=0):
+            same = np.flatnonzero((waves == wave).all(axis=1))
+            vectors = np.linalg.eigh(material._exchange_of_waves(wave[None])[0])[1]
+            amplitudes[same] = vectors[:, -len(same) :].T * material.crystal.atoms**0.5
+    turns = np.exp(2j * np.pi * waves @ cells.T)[:, :, None] * amplitudes[:, None, :]
+    return [part * 2**0.5 for turn in turns for part in (turn.real, turn.imag)]
+
+
+def _first_spins(material: Material, shape: tuple[int, ...]) -> Array:
+    """Spins of a block with the order of the material."""
+    cells = _cells(shape)
+    if material.order.name != "spiral":
+        return np.outer(np.where(_weights(material, shape)[1] < 0, -1.0, 1.0), [0.0, 0.0, 1.0])
+    wave = np.round(np.array(material.order.waves[0]) * shape) / shape
+    turns = np.exp(2j * np.pi * cells @ wave)[:, None, None]
+    spins = (turns * material._helix(wave)).real.reshape(-1, 3)
+    sizes = np.linalg.norm(spins, axis=1, keepdims=True)
+    return np.where(sizes > 1e-6, spins / np.maximum(sizes, 1e-300), [0.0, 0.0, 1.0])
+
+
+def _cells(shape: tuple[int, ...]) -> Array:
+    """Position of each cell of a block."""
+    grid = np.meshgrid(*(np.arange(float(n)) for n in shape), indexing="ij")
+    return np.stack(grid, axis=-1).reshape(-1, len(shape))
 
 
 def _weights(material: Material, shape: tuple[int, ...]) -> Array:
     """Weight of each atom of a block in each sum of the simulation."""
     order, crystal = material.order, material.crystal
-    cells = np.stack(np.meshgrid(*(np.arange(n) for n in shape), indexing="ij"), axis=-1)
-    signs = np.cos(2 * np.pi * cells.reshape(-1, len(shape)) @ np.array(order.waves).T).T
-    patterns = np.round(signs)[:, :, None] * order.amplitudes[:, None, :]
-    rows = [np.tile(material.moments, len(cells.reshape(-1, len(shape)))), *patterns]
+    cells = _cells(shape)
+    rows = [np.tile(material.moments, len(cells))]
+    if order.name == "spiral":
+        rows += _spiral_weights(material, shape, cells)
+        return np.stack([row.reshape(-1) for row in rows])
+    signs = np.cos(2 * np.pi * cells @ np.array(order.waves).T).T
+    rows += list(np.round(signs)[:, :, None] * order.amplitudes[:, None, :])
     for kind in _kinds(material):
         # In a kind with opposite atoms, such as the one of an antiferromagnet, all count.
         chosen = np.array(crystal.kinds) == kind
@@ -174,9 +213,11 @@ def _moments(steps: Array, material: Material, atoms: int) -> Array:
     """Averages over the steps that all the results need, for each atom."""
     energy, sums = steps[..., 0] / atoms, steps[..., 1:] / atoms
     sums = sums.reshape(*sums.shape[:-1], -1, 3)
-    if material.easy_axis:
+    count, spiral = len(material.order.waves), material.order.name == "spiral"
+    if spiral:
+        count *= 2
+    elif material.easy_axis:
         sums = sums * np.array([0.0, 0.0, 1.0])
-    count = len(material.order.waves)
     net, patterns, kinds = sums[..., 0, :], sums[..., 1 : 1 + count, :], sums[..., 1 + count :, :]
     square = (patterns**2).sum(axis=(-1, -2))
     size, along = np.sqrt(square), steps[..., 3] / atoms
@@ -190,6 +231,33 @@ def _moments(steps: Array, material: Material, atoms: int) -> Array:
 
 def _binder(m: Array) -> Array:
     return np.asarray(1 - m[6] / (3 * m[5] ** 2))
+
+
+def _shape(material: Material, size: int | Sequence[int], *, turns: bool = True) -> tuple[int, ...]:
+    """Cells of a block in each direction, if the order of the material fits in it.
+
+    ``turns`` says whether a spiral needs a whole number of turns.
+    """
+    dimension = material.crystal.dimension
+    shape = (size,) * dimension if isinstance(size, int) else tuple(size)
+    if len(shape) != dimension or min(shape) < 1:
+        raise ValueError(f"size needs {dimension} positive numbers")
+    if material.order.name == "spiral":
+        if turns and material._misfit(shape) > 0.1:
+            raise ValueError(
+                f"the spiral does not fit in the block, but {material.block(min(shape))} works"
+            )
+    elif np.any(np.array(material.order.waves) @ np.diag(shape) % 1):
+        raise ValueError(f"the size has to be even for the waves {material.order.waves}")
+    return shape
+
+
+def _unit(spins: ArrayLike) -> Array:
+    """Spins of the user, if they are unit vectors."""
+    out = np.asarray(spins, dtype=float)
+    if out.shape[-1:] != (3,) or not np.allclose((out**2).sum(axis=-1), 1):
+        raise ValueError("the spins have to be unit vectors")
+    return out
 
 
 def simulate(
@@ -219,7 +287,8 @@ def simulate(
         Field along the axis z in tesla. It has to fit together with the temperatures.
     size
         Number of cells of the crystal in each direction. It has to be even in the directions
-        where the spins of the next cell are opposite.
+        where the spins of the next cell are opposite, and near a whole number of turns of a
+        spiral, unless you give ``start``. `Material.block` gives good ones.
     steps, warm
         Steps to measure, and steps before them. By default the second is a third of the first.
     copies
@@ -235,7 +304,7 @@ def simulate(
     clusters
         Part of the block that clusters of Wolff turn in each step, if there is no field. By
         default it is half, but zero if each atom has more than 30 neighbours, because then the
-        clusters are slow.
+        clusters are slow. With Dzyaloshinskii-Moriya exchange there are no clusters.
     start
         Spins of the first step, such as ``spins`` of another simulation. By default they have
         the order of the material.
@@ -255,38 +324,29 @@ def simulate(
         raise ValueError("the temperatures have to be positive")
     if not np.all(np.isfinite(tesla)):
         raise ValueError("the field has to be a number")
-    dimension = material.crystal.dimension
-    shape = (size,) * dimension if isinstance(size, int) else tuple(size)
-    if len(shape) != dimension or min(shape) < 1:
-        raise ValueError(f"size needs {dimension} positive numbers")
+    shape = _shape(material, size, turns=start is None)
     if steps < _BLOCKS or copies < 1 or (turns or 0) < 0 or (clusters or 0) < 0:
         raise ValueError(f"steps has to be at least {_BLOCKS}, and the others positive")
     if rule not in ("heat bath", "metropolis"):
         raise ValueError("rule has to be 'heat bath' or 'metropolis'")
-    if np.any(np.array(material.order.waves) @ np.diag(shape) % 1):
-        raise ValueError(f"the size has to be even for the waves {material.order.waves}")
+    if clusters and material.twisted:
+        raise ValueError("there are no clusters with Dzyaloshinskii-Moriya exchange")
     warm = steps // 3 if warm is None else warm
-    neighbours, planar, axial = material.table(shape)
+    neighbours, planar, axial, twist = material.table(shape)
     atoms = len(neighbours)
     if clusters is None:
-        clusters = 0.5 if neighbours.shape[1] <= 30 else 0.0
+        clusters = 0.5 if neighbours.shape[1] <= 30 and not material.twisted else 0.0
     if turns is None:
         turns = 1 if clusters else 3
     weights = _weights(material, shape)
     count = kelvin.size * copies
-    spins = np.zeros((count, atoms, 3))
-    if start is None:
-        spins[..., 2] = np.where(weights[1] < 0, -1, 1)
-    else:
-        spins[:] = np.broadcast_to(
-            np.asarray(start, dtype=float), (*kelvin.shape, copies, atoms, 3)
-        ).reshape(count, atoms, 3)
-        if not np.allclose((spins**2).sum(axis=-1), 1):
-            raise ValueError("the spins have to be unit vectors")
+    first = _first_spins(material, shape) if start is None else _unit(start)
+    spins = np.broadcast_to(first, (*kelvin.shape, copies, atoms, 3)).reshape(count, atoms, 3)
+    spins = np.array(spins)
     series = np.empty((count, steps, 1 + 3 * len(weights)))
     seeds = np.random.SeedSequence(seed).generate_state(count).astype(np.int64)
     _kernels.run(
-        spins, neighbours, planar, axial, material.anisotropies / BOLTZMANN,
+        spins, neighbours, planar, axial, twist, material.anisotropies / BOLTZMANN,
         material.moments * MAGNETON / BOLTZMANN, np.repeat(tesla.ravel(), copies),
         np.repeat(kelvin.ravel(), copies), material.ising, int(rule == "metropolis"), turns,
         float(clusters), warm, steps, seeds, weights, series,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -11,7 +12,7 @@ from scipy.integrate import quad
 from scipy.interpolate import PchipInterpolator
 
 from .material import BOLTZMANN, MAGNETON, Material
-from .simulate import simulate
+from .simulate import _shape, simulate
 
 Array = NDArray[np.float64]
 
@@ -26,7 +27,8 @@ class Curie:
         Temperature in kelvin and its standard error. The error does not have the effect of the
         size of the blocks.
     sizes
-        Cells in each direction of the small block and the large one.
+        Cells in each direction of the small block and the large one. It is a number if it is the
+        same in all the directions.
     temperatures
         Temperatures of the last simulation.
     cumulants, errors
@@ -35,7 +37,7 @@ class Curie:
 
     temperature: float
     error: float
-    sizes: tuple[int, int]
+    sizes: tuple[int, int] | tuple[tuple[int, ...], tuple[int, ...]]
     temperatures: Array = dataclasses.field(repr=False)
     cumulants: Array = dataclasses.field(repr=False)
     errors: Array = dataclasses.field(repr=False)
@@ -44,7 +46,7 @@ class Curie:
 def curie_temperature(
     material: Material,
     *,
-    size: int | None = None,
+    size: int | Sequence[int] | None = None,
     steps: int = 3000,
     copies: int = 4,
     seed: int | None = None,
@@ -62,7 +64,8 @@ def curie_temperature(
     material
         The material.
     size
-        Cells in each direction of the small block. By default it has about 500 atoms.
+        Cells in each direction of the small block. By default it has about 500 atoms, and a
+        whole number of turns of the spiral if there is one.
     steps, copies, seed
         As in `simulate`, for the last simulation.
 
@@ -79,24 +82,28 @@ def curie_temperature(
         least = 4 if crystal.atoms <= 8 else 3
         size = max(least, round((500 / crystal.atoms) ** (1 / crystal.dimension)))
         size += size % 2 if np.any(material.order.waves) else 0
-    if size < 2:
+        size = material.block(size)
+    small = _shape(material, size)
+    if min(small) < 2:
         raise ValueError("size has to be at least two")
     if material.order.name == "none":
         raise ValueError("without exchange there is no Curie temperature")
     if material.order.name == "other":
-        raise ValueError("the pattern of the spins does not repeat in one or two cells")
-    if crystal.dimension < 3 and not material.easy_axis:
-        raise ValueError("a layer without an easy axis has no Curie temperature")
+        raise ValueError("there are too many patterns of the spins with the same energy")
+    spiral = material.order.name == "spiral"
+    if crystal.dimension < 3 and (spiral or not material.easy_axis):
+        raise ValueError("a layer with a spiral or without an easy axis has no Curie temperature")
     seeds = iter(np.random.SeedSequence(seed).generate_state(40))
     one = material.easy_axis
 
     # Without order the cumulant goes to a limit that depends on the components of the order.
-    components = len(material.order.waves) * (1 if one else 3)
+    components = len(material.order.waves) * (6 if spiral else 1 if one else 3)
     limit = 1 - (components + 2) / (3 * components)
     scan = material.mean_field * np.linspace(1.1, 0.1, 21)
-    first = simulate(material, scan, size=size, steps=steps // 4, copies=copies, seed=next(seeds))
+    first = simulate(material, scan, size=small, steps=steps // 4, copies=copies, seed=next(seeds))
     ordered = np.flatnonzero(first.binder > (limit + 2 / 3) / 2)
-    centre, sizes = scan[ordered[0]] if len(ordered) else 0.0, (size, 2 * size)
+    centre = scan[ordered[0]] if len(ordered) else 0.0
+    sizes = (small, tuple(2 * n for n in small))
     for width, part in ((0.15, 2), (0.03, 1)):
         for _ in range(8):
             if centre < scan[-1]:
@@ -118,8 +125,10 @@ def curie_temperature(
             centre = near[0] if below == 0 else near[-1]
     noise = np.random.default_rng(next(seeds)).standard_normal((200, len(near)))
     zeros = np.array([_zero(near, one, spread, centre) for one in gap + noise * spread])
-    best = _zero(near, gap, spread, centre)
-    return Curie(best, float(zeros.std()), sizes, near, cumulants, errors)
+    best, error = _zero(near, gap, spread, centre), float(zeros.std())
+    if len(set(small)) == 1:
+        return Curie(best, error, (small[0], 2 * small[0]), near, cumulants, errors)
+    return Curie(best, error, sizes, near, cumulants, errors)
 
 
 def _zero(temperatures: Array, gap: Array, error: Array, guess: float) -> float:
@@ -283,7 +292,7 @@ def cooling(
         material,
         kelvin[:, None],
         tesla[None],
-        size=size,
+        size=material.block(size),
         steps=steps,
         copies=copies,
         seed=seed,

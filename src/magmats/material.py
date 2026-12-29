@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from itertools import product
-from typing import Final, cast
+from typing import Final, Literal, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -14,6 +14,7 @@ from numpy.typing import NDArray
 from .crystal import (
     Bond,
     Crystal,
+    add_dmi,
     bcc,
     bonds_by_kinds,
     bonds_by_shells,
@@ -23,6 +24,7 @@ from .crystal import (
     hcp,
     honeycomb,
     neighbour_table,
+    triangular,
 )
 
 BOLTZMANN: Final = 0.08617333262
@@ -51,21 +53,28 @@ class Order:
     Attributes
     ----------
     name
-        ``"ferromagnet"``, ``"antiferromagnet"``, ``"ferrimagnet"``, ``"other"`` if the pattern
-        does not repeat in one or two cells, such as a spiral, or ``"none"`` without exchange.
+        ``"ferromagnet"``, ``"antiferromagnet"``, ``"ferrimagnet"``, ``"spiral"`` if the pattern
+        does not repeat in one or two cells, ``"other"`` if there are too many of them, or
+        ``"none"`` without exchange.
     waves
-        Wave of each pattern. In each direction it is 0 if the cells are equal, and 1/2 if the
-        spins of the next cell are opposite. Some materials have several equivalent patterns.
+        Wave of each pattern, in turns for each cell. In each direction it is 0 if the cells are
+        equal, and 1/2 if the spins of the next cell are opposite. Some materials have several
+        equivalent patterns.
     amplitudes
-        Spin of each atom of the cell in each pattern.
+        Spin of each atom of the cell in each pattern. In a spiral they are complex, and their
+        phase is the angle of the spin in its plane.
     temperature
         Temperature in kelvin where the pattern appears in the theory of mean field.
+    period
+        Length in angstrom of one turn of a spiral. If it is close to a pattern that repeats in
+        two cells, this is the length of its slow turn. In the other patterns it is infinite.
     """
 
     name: str
     waves: tuple[tuple[float, ...], ...]
-    amplitudes: NDArray[np.float64]
+    amplitudes: NDArray[np.float64] | NDArray[np.complex128]
     temperature: float
+    period: float = np.inf
 
 
 @dataclass(frozen=True)
@@ -75,6 +84,7 @@ class Material:
     The spins are unit vectors :math:`e_i` and the energy is
 
     .. math:: E = -\sum_{i<j} J_{ij}\,(e_i^x e_j^x + e_i^y e_j^y + a\,e_i^z e_j^z)
+              - \sum_{i<j} D_{ij} \cdot (e_i \times e_j)
               - \sum_i K_i (e_i^z)^2 - \sum_i \mu_i B e_i^z .
 
     Each pair is counted once.
@@ -104,6 +114,12 @@ class Material:
         Ratio :math:`a` between the exchange of the component z and the one of the others.
     ising
         The spins only point up or down.
+    dmi
+        Length of the Dzyaloshinskii-Moriya vector :math:`D` in meV for each shell of neighbours.
+        A list of `Bond` can also have the vectors of each bond.
+    dmi_axis
+        ``"interface"`` for vectors in the layer and perpendicular to each bond, such as in a film
+        on a heavy metal, or ``"bulk"`` for vectors along the bonds, such as in MnSi.
     mass
         Mass of the material in grams for each mole of magnetic atoms.
     debye
@@ -126,6 +142,8 @@ class Material:
     anisotropy: float | Mapping[str, float] = field(default=0.0, hash=False)
     axial: float = 1.0
     ising: bool = False
+    dmi: Sequence[float] = field(default=(), hash=False)
+    dmi_axis: Literal["interface", "bulk"] = "interface"
     mass: float | None = None
     debye: float | None = None
     atoms: float = 1.0
@@ -141,6 +159,12 @@ class Material:
             raise ValueError("moment has to be positive")
         if not np.all(np.isfinite([bond.exchange for bond in self.bonds])):
             raise ValueError("the exchange has to be a number")
+        if self.dmi_axis not in ("interface", "bulk"):
+            raise ValueError("dmi_axis has to be 'interface' or 'bulk'")
+        if not np.all(np.isfinite([bond.dmi for bond in self.bonds])):
+            raise ValueError("the Dzyaloshinskii-Moriya exchange has to be a number")
+        if self.ising and self.twisted:
+            raise ValueError("spins that only point up or down have no Dzyaloshinskii-Moriya part")
 
     def _each(self, value: float | Mapping[str, float]) -> NDArray[np.float64]:
         """Value of a quantity for each atom of the cell."""
@@ -167,8 +191,17 @@ class Material:
         return self.ising or self.axial > 1 or bool(np.any(self.anisotropies > 0))
 
     @cached_property
+    def twisted(self) -> bool:
+        """Whether there is Dzyaloshinskii-Moriya exchange."""
+        return bool(np.any([bond.dmi for bond in self.bonds]))
+
+    @cached_property
     def bonds(self) -> tuple[Bond, ...]:
         """All the bonds of the atoms of a cell, with each pair once."""
+        bonds = self._isotropic_bonds()
+        return add_dmi(self.crystal, bonds, self.dmi, self.dmi_axis) if len(self.dmi) else bonds
+
+    def _isotropic_bonds(self) -> tuple[Bond, ...]:
         crystal, exchange = self.crystal, self.exchange
         if isinstance(exchange, Mapping):
             if len(next(iter(exchange))) != 3:
@@ -214,20 +247,17 @@ class Material:
         ((0.5, 0.5, 0.5),)
         """
         dimension, atoms = self.crystal.dimension, self.crystal.atoms
-        if not any(bond.exchange for bond in self.bonds):
+        if not any(bond.exchange or any(bond.dmi) for bond in self.bonds):
             return Order("none", ((0.0,) * dimension,), np.ones((1, atoms)), 0.0)
         halves = np.array(list(product((0.0, 0.5), repeat=dimension)))
+        simple = self._strength(halves)
+        best = float(simple.max())
+        spirals = self._spirals(halves[np.argmax(simple)], best)
+        if len(spirals) and self._turns(spirals[0], best):
+            return self._spiral(spirals, halves[np.argmax(simple)])
         values, vectors = np.linalg.eigh(self._exchange_of_waves(halves).real)
-        best = values.max()
-        easy = self.axial if self.ising else max(self.axial, 1.0) / 3
-        # Twelve parts have all the simple waves, such as the ones of a third and a fourth.
-        parts = np.array(list(product(np.arange(12) / 12, repeat=dimension)))
-        highest = max(
-            np.linalg.eigvalsh(self._exchange_of_waves(some)).max()
-            for some in np.array_split(parts, max(1, len(parts) // 200))
-        )
         # The constants of first principles have some noise, so equivalent patterns can differ.
-        waves, modes = np.nonzero(values > best - 0.01 * abs(best))
+        waves, modes = np.nonzero(values > values.max() - 0.01 * abs(values.max()))
         amplitudes = np.array([vectors[q, :, m] for q, m in zip(waves, modes, strict=True)])
         amplitudes *= np.where(amplitudes @ self.moments < -1e-9, -1, 1)[:, None]
         if len(amplitudes) == 1:
@@ -235,7 +265,7 @@ class Material:
         else:
             amplitudes *= atoms**0.5
         name = "antiferromagnet"
-        if highest > best + 1e-6 * abs(best):
+        if len(spirals) and self.ising:
             name = "other"
         elif len(waves) == 1 and not halves[waves[0]].any():
             net = np.sign(np.round(amplitudes[0], 9)) @ self.moments
@@ -247,18 +277,177 @@ class Material:
             name,
             tuple(tuple(map(float, halves[q])) for q in waves),
             amplitudes,
-            float(best * easy / BOLTZMANN),
+            best / BOLTZMANN,
         )
+
+    def _spirals(self, simple: NDArray[np.float64], best: float) -> NDArray[np.float64]:
+        """Waves with more strength than the best one of 0 and 1/2, or none.
+
+        The strength is known in a grid, and also in rings around the simple wave, because a weak
+        Dzyaloshinskii-Moriya exchange makes long spirals. From the highest points it goes uphill
+        with steps that get smaller.
+        """
+        dimension = self.crystal.dimension
+        parts = np.array(list(product(np.arange(12) / 12, repeat=dimension)))
+        around = np.array([one for one in product((-1, 0, 1), repeat=dimension) if any(one)])
+        rings = [simple + around * size for size in (0.003, 0.01, 0.03)]
+        waves = np.concatenate([parts, *rings])
+        strength = np.concatenate(
+            [self._strength(some) for some in np.array_split(waves, max(1, len(waves) // 200))]
+        )
+        kept = np.argsort(-strength)[: 12 + len(around)]
+        waves, strength = waves[kept], strength[kept]
+        steps = np.full(len(waves), 1 / 36)
+        moves = np.array(list(product((-1, 0, 1), repeat=dimension)))
+        while steps.max() > 1e-7:
+            near = waves[:, None] + steps[:, None, None] * moves
+            values = self._strength(near.reshape(-1, dimension)).reshape(len(waves), -1)
+            higher = values.max(axis=1) > strength + 1e-13 * abs(best)
+            chosen = values.argmax(axis=1)
+            waves = np.where(higher[:, None], near[np.arange(len(waves)), chosen], waves)
+            strength = np.maximum(strength, values.max(axis=1))
+            steps = np.where(higher, steps, steps / 2)
+        gain = strength.max() - best
+        if gain <= 1e-6 * abs(best):
+            return np.empty((0, dimension))
+        found: list[NDArray[np.float64]] = []
+        for wave in waves[strength > strength.max() - 0.05 * gain]:
+            # A wave and its opposite are the same pattern.
+            gaps = [(sign * wave - other + 0.5) % 1 - 0.5 for other in found for sign in (1, -1)]
+            if all(np.abs(gap).max() > 1e-3 for gap in gaps):
+                found.append(wave)
+        return np.array(found)
+
+    def _helix(self, wave: NDArray[np.float64]) -> NDArray[np.complex128]:
+        """Spin of each atom of the cell in a spiral. The real part is the spin of the cell zero."""
+        if self.twisted:
+            vectors = np.linalg.eigh(self._tensor_of_waves(wave[None])[0])[1]
+            return np.asarray(vectors[:, -1].reshape(-1, 3))
+        vectors = np.linalg.eigh(self._exchange_of_waves(wave[None])[0])[1]
+        plane = [1, 0, -1j] if self.easy_axis else [1, -1j, 0]
+        return np.asarray(vectors[:, -1:] * np.array(plane))
+
+    def _turns(self, wave: NDArray[np.float64], best: float) -> bool:
+        """Whether a spiral has less energy than the best simple pattern, with the anisotropy.
+
+        A spiral has spins far from the easy directions. In a long one they are fewer, because it
+        turns fast there, and in this limit the condition is exact.
+        """
+        if self.ising:
+            return False
+        energy = 1.5 * float(self._strength(wave[None])[0])
+        if not self.twisted and self.axial > 1:
+            energy *= (1 + self.axial) / (2 * self.axial)
+        parts = np.abs(self._helix(wave)) ** 2
+        along = parts[:, 2] / np.maximum(parts.sum(axis=1), 1e-300)
+        values = self.anisotropies
+        cost = np.where(values > 0, values * (1 - along), -values * along).mean()
+        return bool(energy - 1.5 * best > 8 / np.pi**2 * cost)
+
+    def _spiral(self, waves: NDArray[np.float64], simple: NDArray[np.float64]) -> Order:
+        """Order with the waves of some spirals."""
+        atoms, twelve = self.crystal.atoms, np.arange(1, 13)
+        for wave in waves:
+            for i, one in enumerate(wave % 1):
+                near = np.round(one * twelve) / twelve
+                close = np.flatnonzero(np.abs(near - one) < 1e-5)
+                wave[i] = near[close[0]] % 1 if len(close) else one
+        slow = (waves[0] - simple + 0.5) % 1 - 0.5
+        turn = slow if np.abs(slow).max() < 0.1 else (waves[0] + 0.5) % 1 - 0.5
+        inverse = np.linalg.inv(self.crystal._frame()).T[: self.crystal.dimension]
+        kept, amplitudes = [], []
+        if self.twisted:
+            # The angle between the atoms of the cell can be different in each direction, so each
+            # atom has its own wave.
+            for wave in waves:
+                kept += [wave] * atoms
+                amplitudes += list(np.eye(atoms, dtype=complex) * atoms**0.5)
+        else:
+            for wave in waves:
+                values, vectors = np.linalg.eigh(self._exchange_of_waves(wave[None])[0])
+                for mode in np.flatnonzero(values > values[-1] - 1e-6 * abs(values[-1])):
+                    kept.append(wave)
+                    amplitudes.append(vectors[:, mode] * atoms**0.5)
+        return Order(
+            "spiral" if len(waves) <= 12 else "other",
+            tuple(tuple(map(float, wave)) for wave in kept),
+            np.array(amplitudes),
+            float(self._strength(waves).max()) / BOLTZMANN,
+            float(1 / np.linalg.norm(turn @ inverse)),
+        )
+
+    @cached_property
+    def _arrays(self) -> tuple[NDArray[np.int64], NDArray[np.float64], NDArray[np.float64]]:
+        """Cells, exchange and Dzyaloshinskii-Moriya vectors of all the bonds."""
+        cells = np.array([bond.cell for bond in self.bonds], dtype=np.int64)
+        exchange = np.array([bond.exchange for bond in self.bonds])
+        return cells, exchange, np.array([bond.dmi for bond in self.bonds])
 
     def _exchange_of_waves(self, waves: NDArray[np.float64]) -> NDArray[np.complex128]:
         """Matrix of the exchange between the atoms of the cell for each wave."""
         out = np.zeros((len(waves), self.crystal.atoms, self.crystal.atoms), dtype=complex)
-        cells = np.array([bond.cell for bond in self.bonds])
-        phases = np.exp(2j * np.pi * waves @ cells.T)
+        cells, exchange, _ = self._arrays
+        phases = exchange * np.exp(2j * np.pi * waves @ cells.T)
         for k, bond in enumerate(self.bonds):
-            out[:, bond.start, bond.end] += bond.exchange * phases[:, k]
-            out[:, bond.end, bond.start] += bond.exchange * phases[:, k].conj()
+            out[:, bond.start, bond.end] += phases[:, k]
+            out[:, bond.end, bond.start] += phases[:, k].conj()
         return out
+
+    def _tensor_of_waves(self, waves: NDArray[np.float64]) -> NDArray[np.complex128]:
+        """Return the same matrix for the three components of each spin."""
+        atoms = self.crystal.atoms
+        out = np.zeros((len(waves), atoms, 3, atoms, 3), dtype=complex)
+        cells, exchange, dmi = self._arrays
+        phases = np.exp(2j * np.pi * waves @ cells.T)
+        x, y, z = dmi.T
+        none = np.zeros(len(exchange))
+        tensors = np.array([[none, z, -y], [-z, none, x], [y, -x, none]]).transpose(2, 0, 1)
+        tensors += exchange[:, None, None] * np.diag([1, 1, self.axial])
+        for k, bond in enumerate(self.bonds):
+            part = phases[:, k, None, None] * tensors[k]
+            out[:, bond.start, :, bond.end] += part
+            out[:, bond.end, :, bond.start] += part.conj().transpose(0, 2, 1)
+        return out.reshape(len(waves), 3 * atoms, 3 * atoms)
+
+    def _strength(self, waves: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Temperature of mean field of each wave, in meV."""
+        if self.twisted:
+            return np.asarray(np.linalg.eigvalsh(self._tensor_of_waves(waves))[:, -1] / 3)
+        easy = self.axial if self.ising else max(self.axial, 1.0) / 3
+        return np.asarray(np.linalg.eigvalsh(self._exchange_of_waves(waves))[:, -1] * easy)
+
+    def block(self, size: int) -> tuple[int, ...]:
+        """Cells of a block where the pattern of the spins has a whole number of turns.
+
+        In each direction there are between ``size`` and twice as many. If the spins of the next
+        cell are opposite, the number is even.
+
+        Examples
+        --------
+        >>> from magmats import triangular
+        >>> Material("120 degrees", triangular(), [-1.0]).block(8)
+        (9, 9)
+        """
+        dimension = self.crystal.dimension
+        if self.order.name != "spiral":
+            return (size + size % 2 * bool(np.any(self.order.waves)),) * dimension
+        waves = np.unique(np.array(self.order.waves), axis=0)
+        options = []
+        for one in waves.T:
+            numbers = np.arange(size, 2 * size + 1)
+            gaps = np.abs(numbers[:, None] * one - np.round(numbers[:, None] * one)).max(axis=1)
+            options.append(numbers[np.argsort(gaps / numbers, kind="stable")[:8]])
+        shapes = sorted(product(*options), key=lambda shape: (int(np.prod(shape)), shape))
+        best = min(shapes, key=lambda shape: round(self._misfit(shape), 3))
+        return tuple(int(n) for n in best)
+
+    def _misfit(self, shape: Sequence[int]) -> float:
+        """Part of the strength of a spiral that is lost in a block, up to one."""
+        waves, cells = np.array(self.order.waves), np.array(shape)
+        halves = np.array(list(product((0.0, 0.5), repeat=len(cells))))
+        best = self.order.temperature * BOLTZMANN
+        lost = best - self._strength(np.round(waves * cells) / cells).min()
+        return float(lost / (best - self._strength(halves).max()))
 
     @property
     def mean_field(self) -> float:
@@ -278,11 +467,15 @@ class Material:
 
     def table(
         self, shape: Sequence[int]
-    ) -> tuple[NDArray[np.int32], NDArray[np.float64], NDArray[np.float64]]:
-        """Neighbours, and exchange in kelvin across and along the axis z."""
-        neighbours, values = neighbour_table(self.crystal, shape, self.bonds)
-        values = values / BOLTZMANN
-        return neighbours, values * (0.0 if self.ising else 1.0), values * self.axial
+    ) -> tuple[NDArray[np.int32], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+        """Neighbours, exchange in kelvin across and along the axis z, and the vectors of the DMI.
+
+        Without Dzyaloshinskii-Moriya exchange the last one has no columns.
+        """
+        neighbours, values, dmi = neighbour_table(self.crystal, shape, self.bonds)
+        values, dmi = values / BOLTZMANN, dmi / BOLTZMANN
+        across = values * (0.0 if self.ising else 1.0)
+        return neighbours, across, values * self.axial, dmi if self.twisted else dmi[:, :0]
 
     def scaled(self, factor: float) -> Material:
         """Return the same material with all its energies multiplied by a number."""
@@ -292,7 +485,13 @@ class Material:
                 "Exchange", {key: value * factor for key, value in self.exchange.items()}
             )
         elif isinstance(self.exchange[0], Bond):
-            exchange = [bond._replace(exchange=bond.exchange * factor) for bond in self.bonds]
+            exchange = [
+                bond._replace(
+                    exchange=bond.exchange * factor,
+                    dmi=(bond.dmi[0] * factor, bond.dmi[1] * factor, bond.dmi[2] * factor),
+                )
+                for bond in cast("Sequence[Bond]", self.exchange)
+            ]
         else:
             exchange = [value * factor for value in cast("Sequence[float]", self.exchange)]
         if isinstance(self.anisotropy, Mapping):
@@ -301,7 +500,8 @@ class Material:
             }
         else:
             anisotropy = self.anisotropy * factor
-        return replace(self, exchange=exchange, anisotropy=anisotropy)
+        dmi = tuple(value * factor for value in self.dmi)
+        return replace(self, exchange=exchange, anisotropy=anisotropy, dmi=dmi)
 
 
 def film(material: Material, cells: int) -> Material:
@@ -338,6 +538,7 @@ def film(material: Material, cells: int) -> Material:
             bond.end + (n + bond.cell[2]) * crystal.atoms,
             bond.cell[:2],
             bond.exchange,
+            bond.dmi,
         )
         for n in range(cells)
         for bond in material.bonds
@@ -348,6 +549,7 @@ def film(material: Material, cells: int) -> Material:
         name=f"film of {material.name}",
         crystal=Crystal(layer.vectors, tuple(map(tuple, positions)), crystal.kinds * cells),
         exchange=bonds,
+        dmi=(),
     )
 
 
@@ -414,6 +616,20 @@ def chromium_triiodide() -> Material:
     return Material(
         "chromium triiodide", honeycomb(6.87), [exchange * spin**2], 3.0, single * spin**2,
         (exchange + axial) / exchange, mass=432.71, atoms=4,
+    )  # fmt: skip
+
+
+def palladium_iron_iridium() -> Material:
+    """Return a layer of iron between palladium and iridium, which has skyrmions in a field.
+
+    The constants are from first principles, for nine shells of a layer of iron on a (111)
+    surface. The paper counts each pair twice. M. Böttcher, S. Heinze, S. Egorov, J. Sinova and
+    B. Dupé, *New Journal of Physics* **20**, 103014 (2018).
+    """
+    exchange = [14.40, -2.48, -2.69, 0.52, 0.74, 0.28, 0.16, -0.57, -0.21]
+    return Material(
+        "palladium iron iridium", triangular(2.7), [2 * value for value in exchange], 3.0, 0.7,
+        dmi=(2.0,),
     )  # fmt: skip
 
 

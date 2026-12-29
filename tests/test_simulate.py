@@ -39,7 +39,7 @@ def close(value, error, exact, limit):
 
 def all_states(material, size, temperature, field):
     """Energy, moment and heat capacity from the sum over all the states of an Ising model."""
-    neighbours, _, axial = material.table((size, size))
+    neighbours, _, axial, _ = material.table((size, size))
     states = np.array(list(product((-1, 1), repeat=size * size)))
     energy = -0.5 * np.einsum("si,sik,k->s", states, states[:, neighbours], axial[0])
     energy = energy - field * material.moment * MAGNETON / BOLTZMANN * states.sum(axis=1)
@@ -167,7 +167,7 @@ def test_the_rules_agree_with_an_easy_axis():
 def test_the_energy_of_the_steps_is_the_one_of_the_spins():
     material = chromium_triiodide()
     run = simulate(material, 40.0, 0.5, size=6, steps=500, copies=1, seed=6)
-    neighbours, planar, axial = material.table((6, 6))
+    neighbours, planar, axial, _ = material.table((6, 6))
     spins = run.spins[0]
     around = spins[neighbours]
     pairs = (
@@ -197,6 +197,7 @@ CASES = [
     (chromium_triiodide(), 40.0, 3.0),
     (yttrium_iron_garnet(), 300.0, 0.0),
     (Material("free", chain(), [0.0]), 2.0, 0.0),
+    (Material("quarter turns", chain(), [0.0], dmi=[1.0], dmi_axis="bulk"), 5.0, 1.0),
 ]
 
 
@@ -218,6 +219,8 @@ def test_the_compiled_code_does_the_same_as_python(rule, material, temperature, 
     python = simulate(material, temperature, field, clusters=0, **options)
     np.testing.assert_allclose(python.steps, compiled.steps, rtol=1e-9, atol=1e-9)
 
+    if material.twisted:
+        return
     # Numba and NumPy choose the first spin of a cluster in different ways, so here the test is
     # the sum of the changes of the energy against the energy of the spins at the end.
     run = simulate(material, temperature, field, clusters=1, **options)

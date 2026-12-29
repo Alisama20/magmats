@@ -2,6 +2,21 @@
 
 The format is the one of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Spirals: `Material.order` finds them, `simulate` and `curie_temperature` work with them, and `Material.block` gives a block where they fit ([#6](https://github.com/Alisama20/magmats/issues/6)).
+- Dzyaloshinskii-Moriya exchange, with `dmi` in a `Material` or in each `Bond`, and `read_tb2j(..., dmi=True)`.
+- `ground_state` finds the spins with the least energy in a field, and `topological_charge` counts the skyrmions.
+- `palladium_iron_iridium`, a layer of iron with skyrmions.
+- A benchmark of spirals and skyrmions against papers.
+
+### Changed
+
+- `Material.table` also gives the vectors, so it has four results.
+- The name of a pattern that does not repeat in one or two cells is `"spiral"`. It was `"other"`, which is now only for Ising spins and for many patterns with the same energy.
+
 ## [0.2.0] - 2026-12-23
 
 ### Added
