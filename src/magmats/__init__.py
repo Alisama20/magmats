@@ -32,10 +32,11 @@ from .material import (
 )
 from .permanent import PermanentMagnet, permanent_magnet
 from .quantum import magnons, quantum_temperatures
+from .rare_earth import RareEarthMagnet, rare_earth_magnet
 from .simulate import Simulation, simulate
 from .textures import GroundState, ground_state, topological_charge
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 __all__ = [
     "BOLTZMANN",
@@ -48,6 +49,7 @@ __all__ = [
     "Material",
     "Order",
     "PermanentMagnet",
+    "RareEarthMagnet",
     "Simulation",
     "bcc",
     "calibrate",
@@ -72,6 +74,7 @@ __all__ = [
     "permanent_magnet",
     "quantum_exchange",
     "quantum_temperatures",
+    "rare_earth_magnet",
     "read_tb2j",
     "simulate",
     "square",
