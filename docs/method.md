@@ -199,6 +199,8 @@ m = C \left( \Phi(T, m) \right) \qquad \text{and} \qquad m = L \left( x(T', m) \
 
 These two equations also have a critical temperature. It is not very good, but the order against $`T / T_c`$ is, and it only depends on the shape of the exchange. So I take the measured critical temperature for the quantum spins, and the one of `curie_temperature` for the classical ones. If the real temperature $`T`$ has the order of the simulation at $`T'`$, the exchange is multiplied by $`T / T'`$. A simulation at $`T`$ has then iron with the disorder of $`T'`$, and neodymium with its own heat.
 
+Other simulations of this magnet correct the temperature with a power of $`T / T_c`$. Gong and others [30] fit one power to the measured magnetization, and Naden [31] writes that each kind of atom can have its own one. Here the correction comes from the spin waves, without a fit.
+
 The scale of the exchange of the metal has no effect on the result. The one between the metal and the rare earth does.
 
 ## Magnetic cooling
@@ -306,3 +308,5 @@ The constants of [7], [15] and [28] and the ones of TB2J [11] count each pair tw
 27. P. Asselin et al., *Physical Review B* **82**, 054415 (2010).
 28. Y. Toga, M. Matsumoto, S. Miyashita, H. Akai, S. Doi, T. Miyake and A. Sakuma, *Physical Review B* **94**, 174433 (2016).
 29. H. B. Callen and E. Callen, *Journal of Physics and Chemistry of Solids* **27**, 1271 (1966).
+30. Q. Gong, M. Yi, R. F. L. Evans, B.-X. Xu and O. Gutfleisch, *Physical Review B* **99**, 214409 (2019).
+31. A. J. Naden, [doctoral thesis](https://etheses.whiterose.ac.uk/id/eprint/37043/), University of York (2023).
