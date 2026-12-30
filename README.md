@@ -263,7 +263,7 @@ These rows do not use `curie`, so their temperatures are the ones of classical s
 | 473 K | 1.13 | 1.19 | 1.53(6) | 1.15 | -0.1(1) | 0.2 |
 | 523 K | 0.96 | 0.99 | 0.84(6) | 0.72 | 0.2(1) | 0.1 |
 
-The saturation is about 5 % low, and a third of this is from the calculated moments. Between 20 and 100 °C it falls 0.125 % for each kelvin, and the measured one 0.119 %. K₁ is about 15 % low at 20 °C and 6 % high at 100 °C. It is worse when it is colder: the maximum is a quarter too low, and the magnetization leans from the axis below 150 K instead of 135 K. At 200 °C K₁ is a third too high. The measured numbers are from the figures of two papers, and I interpolate between their points. These rows are from [`permanent.py`](benchmarks/permanent.py).
+The saturation is about 5 % low, and a third of this is from the calculated moments. Between 20 and 100 °C it falls 0.125 % for each kelvin, and the measured one 0.119 %. K₁ is about 15 % low at 20 °C and 6 % high at 100 °C. It is worse when it is colder: the maximum is a quarter too low, and the magnetization leans from the axis below 150 K instead of 135 K. At 200 °C K₁ is a third too high. Two errors also cancel in part. At 20 °C the iron makes 2.2 MJ/m³ of K₁ here, and in Y₂Fe₁₄B, which only has the iron, the measured value is about 1 MJ/m³ [29]. The neodymium makes 1.2 MJ/m³, and it is too little because its spin is a classical vector ([#19](https://github.com/Alisama20/magmats/issues/19)). The measured numbers are from the figures of two papers, and I interpolate between their points. These rows are from [`permanent.py`](benchmarks/permanent.py).
 
 | Spirals and skyrmions | `magmats` | Known | Source of the known value |
 |---|---|---|---|
