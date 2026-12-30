@@ -157,7 +157,7 @@ found.classical  # 634 K, with S (S + 1) for the square of the length of the spi
 found.temperature  # 603 K, also with the first quantum change of the simulation
 ```
 
-The [method](docs/method.md#critical-temperature-of-quantum-spins) has the formula. For spins of 1/2, the most quantum ones, it is within 1.3 % of the known values.
+The [method](docs/method.md#critical-temperature-of-quantum-spins) has the formula. For spins of 1/2, the most quantum ones, it is within 1.3 % of the known values in the cubic crystals of the table below, and within 3.2 % in the one of diamond.
 
 ## Dipoles
 
@@ -235,7 +235,7 @@ The critical temperatures are from [`curie.py`](benchmarks/curie.py).
 
 In Ba₃NbFe₃Si₂O₁₄ I do not get the temperatures of [15] with the same constants. Mean field is only arithmetic: it gives 59 K for the pattern with the least energy, and 42 K if the triangles of iron turn the other way. I think that [15] has this second pattern. In MnO and NiO the two programs agree within 3 %. In the layer of iron, the vector in [17] has two digits, and the fields change a lot with it: with 3 % less, the second one is 2.7 T. These rows are from [`spirals.py`](benchmarks/spirals.py).
 
-| Critical temperature of quantum spins, in units of J S(S + 1) | `magmats` | Series [22] | Difference | Without the change |
+| Critical temperature of quantum spins, in units of J S(S + 1) | `magmats` | Series [22] and quantum simulation [26] | Difference | Without the change |
 |---|---|---|---|---|
 | Simple cubic, equal spins, S = 1/2 | 1.105(4) | 1.119(2) | -1.3 % | 1.441 |
 | The same, S = 1 | 1.293(2) | 1.2994(5) | -0.5 % | 1.441 |
@@ -245,8 +245,10 @@ In Ba₃NbFe₃Si₂O₁₄ I do not get the temperatures of [15] with the same 
 | The same, S = 1 | 1.896(2) | 1.894(1) | +0.1 % | 2.052 |
 | Body-centred cubic, opposite spins, S = 1/2 | 1.822(4) | 1.8350(5) | -0.7 % | 2.048 |
 | The same, S = 1 | 1.957(2) | 1.967(1) | -0.5 % | 2.048 |
+| Diamond, equal spins, S = 1/2 | 0.574(4) | 0.59263(7) | -3.2 % | 0.841 |
+| Diamond, opposite spins, S = 1/2 | 0.700(3) | 0.70376(7) | -0.6 % | 0.841 |
 
-In these crystals a classical simulation gives the same for equal and opposite spins, and a quantum one does not. With spins of 3/2 the differences are below 1 %. A part of them is from the small blocks, as in the models of the first table.
+In these crystals a classical simulation gives the same for equal and opposite spins, and a quantum one does not. In diamond each atom has only four neighbours, so the change is larger, and the next term of the series is not negligible. With spins of 3/2 the differences are below 1 %. A part of them is from the small blocks, as in the models of the first table.
 
 | Critical temperature of insulators | `magmats` | With S(S + 1) only | Other simulation, with S(S + 1) | Measured |
 |---|---|---|---|---|
@@ -340,6 +342,7 @@ Bugs, questions and new materials are welcome in the [issues](https://github.com
 23. R. Kaushik, R. Ono and S. Artyukhin, [arXiv:2510.16143](https://arxiv.org/abs/2510.16143) (2025).
 24. A. Biltmo and P. Henelius, *Physical Review B* **76**, 054423 (2007) and *Europhysics Letters* **87**, 27007 (2009).
 25. A. B. MacIsaac, J. P. Whitehead, M. C. Robinson and K. De'Bell, *Physical Review B* **51**, 16033 (1995).
+26. R. Bärwolf, A. Sushchyev, F. Parisen Toldin and S. Wessel, *Physical Review B* **111**, 085136 (2025).
 
 ## Author
 

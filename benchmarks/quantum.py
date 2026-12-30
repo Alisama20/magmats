@@ -27,13 +27,16 @@ from magmats import (
     yttrium_iron_garnet,
 )
 
-# Critical temperatures in units of J S (S + 1), from table 6 of Oitmaa and Zheng. They are for
-# ferromagnets and antiferromagnets with spins of 1/2, 1 and 3/2.
-SERIES = {
+# Critical temperatures in units of J S (S + 1), for ferromagnets and antiferromagnets with spins of
+# 1/2, 1 and 3/2. They are series from table 6 of Oitmaa and Zheng. The ones of diamond are quantum
+# Monte Carlo from Barwolf and others, and they are only for spins of 1/2.
+KNOWN = {
     ("simple cubic", 1): (1.119, 1.2994, 1.37),
     ("simple cubic", -1): (1.259, 1.3676, 1.404),
     ("body-centred cubic", 1): (1.6803, 1.894, 1.97),
     ("body-centred cubic", -1): (1.8350, 1.967, 2.009),
+    ("diamond", 1): (0.44447 / 0.75,),
+    ("diamond", -1): (0.52782 / 0.75,),
 }
 
 # Magnetization of EuO and EuS from neutrons, read from figure 2 of Kolokolov, L'vov and Pomyalov.
@@ -74,24 +77,29 @@ def oxide(name):
     return Material(name, fcc(side), [spin**2 * value for value in exchange], 2 * spin)
 
 
+def diamond():
+    """Crystal of diamond, where each atom has four neighbours."""
+    return Crystal(((0, 2, 2), (2, 0, 2), (2, 2, 0)), ((0, 0, 0), (0.25, 0.25, 0.25)))
+
+
 def models():
-    """Critical temperature of quantum spins against series of high temperature.
+    """Critical temperature of quantum spins against series and quantum Monte Carlo.
 
     With one exchange the change is a number over S (S + 1), so a simulation gives all the spins.
     """
-    for (name, sign), known in SERIES.items():
-        crystal = cubic() if name == "simple cubic" else bcc()
-        material = Material(name, crystal, [sign * BOLTZMANN], 1.0)
+    crystals = {"simple cubic": cubic(), "body-centred cubic": bcc(), "diamond": diamond()}
+    for (name, sign), known in KNOWN.items():
+        material = Material(name, crystals[name], [sign * BOLTZMANN], 1.0)
         found = curie_temperature(material, spin=0.5, seed=1)
         classical = found.classical / 3
         number = 0.75 * (found.classical / found.temperature - 1)
         noise = 0.75 * found.error / found.temperature
         print(f"{name}, exchange {sign:+d}: classical {classical:.4f}, change {number:.3f}")
-        for spin, value in zip((0.5, 1.0, 1.5), known, strict=True):
+        for spin, value in zip((0.5, 1.0, 1.5), known, strict=False):
             square = spin * (spin + 1)
             result = classical / (1 + number / square)
             print(
-                f"   spin {spin}: {result:.4f} +- {result * noise / square:.4f}   series {value}"
+                f"   spin {spin}: {result:.4f} +- {result * noise / square:.4f}   known {value:.4f}"
                 f"   difference {100 * (result / value - 1):+.1f} %",
                 flush=True,
             )

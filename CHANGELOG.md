@@ -2,6 +2,12 @@
 
 The format is the one of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- The benchmark of quantum critical temperatures also has the crystal of diamond, where the difference is 3.2 % for equal spins of 1/2. The README said that it was always within 1.3 %.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added
