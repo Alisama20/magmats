@@ -237,6 +237,36 @@ These are all the numbers that go in. Yamada and others found the crystal field 
 
 The field $`X`$ is about twice as large for the light rare earths as for the heavy ones, and this is a known fact of these compounds [38]. The critical temperature of a mixture is the mean of the ones of its compounds. The energy of cerium is only the one of the iron, because in this compound it has lost its $`4f`$ electron.
 
+### The coercive field of a grain
+
+A grain has too many atoms, so `coercive_field` uses a continuous direction $`\mathbf{m}`$ in cells of about 1 nm. The energy has the exchange, the anisotropy, the field $`\mathbf{B}_d`$ of the grain on itself and the applied field:
+
+```math
+E = \int \Big[ A (\nabla \mathbf{m})^2 + K_1 s^2 + K_2 s^4 + K_3 s^6 - \frac{J_s}{\mu_0} \, \mathbf{m} \cdot \Big( \frac{\mathbf{B}_d}{2} + \mathbf{B} \Big) \Big] dV , \qquad s = \sin \theta .
+```
+
+The grain is a cube. Its own field is largest at the corners, and there the reversal starts, in a nucleus of some nanometres. Only a box of $`16 \sqrt{A / K_1}`$, plus the layers, has cells. The field between the cells comes from the formulas of Newell and others [39] with a Fourier transform. The rest of the grain is uniform, and its field is the one of the whole cube minus the one of the box, both with a formula. The last cells of the box do not turn, because a nucleus at the cut would cost only a half. The constants of a cell with two layers are the mean over its volume, so a skin can be thinner than a cell. With cells of $`0.55`$ instead of $`0.75 \sqrt{A / K_1}`$, or with a box 40 % larger, the coercive field changes less than 1 %.
+
+Without heat, I raise the field and find the least energy each time, until the corner turns. The steps are the ones of Barzilai and Borwein [40], and I first solve the exchange and the anisotropy of a uniform crystal for the slope, with a cosine transform. That makes the number of steps two to four times smaller.
+
+With heat, the nucleus can jump. It tries $`f_0 = 10^{11}`$ times in a second, so the grain turns in a time $`t`$ if the barrier is
+
+```math
+\Delta E(B) = k T \ln (f_0 \, t) ,
+```
+
+which is $`25 \, k T`$ for one second [41]. The top of the barrier is a state where the energy has no slope, but it is not a minimum. The usual method moves a chain of many copies of the grain. Here a spring holds the moment $`M`$ of the corner along the field:
+
+```math
+E_s = E + \frac{c}{2} (M - M_0)^2 .
+```
+
+With a stiff spring the least energy is a stable state for each $`M_0`$. I move $`M_0`$ from the start until the spring does not push. There the slope of $`E`$ alone is zero, so it is the top of the barrier, and one state is enough. The change of the barrier with the field comes for free: it is the change of the moment, $`d \Delta E / d B = -\Delta M`$. The activation volume is $`\mu_0 \Delta M / J_s`$. Then I look for the field where the barrier has the right height.
+
+The grains around make a field too. The charges at the bottom of a grain that has turned around push the corner of the one below. A corner sees a quarter of a large plane, so each of these grains makes $`J_s / 8`$, and the four that can touch it make $`J_s / 2`$. If the grains touch, the reversal goes from one to the next, so the corner has all of them: that is `neighbors=0.5`. If a layer that is not magnetic keeps them apart, each grain turns on its own. At the coercive field half of them have turned, and the mean of their fields is zero: that is `neighbors=0`. This field only moves the result.
+
+For the ions that do not turn with the iron, $`K_1`$ here is the one that gives the measured anisotropy field. The stiffness of `rare_earth_magnet` is 7.7 pJ/m for Nd₂Fe₁₄B at 300 K [41], and it changes with the square of the moment of the iron. At 450 K this gives 5.2 pJ/m, and [42] uses 4.9.
+
 ## Magnetic cooling
 
 The entropy falls when a field aligns the spins. The relation of Maxwell gives the change,
@@ -305,6 +335,10 @@ The constants of [7], [15] and [28] and the ones of TB2J [11] count each pair tw
 - The factors of Stevens and $`g`$ of each rare earth against the rules of Hund, with exact fractions.
 - The anisotropy field against the least energy of the whole magnet in a field, and the three constants against the energy of each angle.
 - A cold ion with a strong exchange against the formula of a state with all its spin along the iron.
+- The coercive field of a uniform grain against the formula of Stoner and Wohlfarth, and the one of a flat layer without anisotropy against its exact equation, $`k \tan(k t) = q`$ [43].
+- The field of a uniform cube from the cells against its formula, and the field of the corner against the one in the whole cube.
+- The slope of the energy of a grain with layers against differences, and the slope of the barrier against the moment.
+- The coercive field with a whole grain against the one with only its corner.
 - The quantum change $`w`$ against the exact levels of two spins of length 8, with anisotropy and with $`D`$.
 - Critical temperatures of two models with spins of 1 against series.
 - The sums of the force between dipoles against known patterns [26], against a larger cell and in the three dimensions.
@@ -354,3 +388,8 @@ The constants of [7], [15] and [28] and the ones of TB2J [11] count each pair tw
 36. M. D. Kuz'min, *Physical Review Letters* **94**, 107204 (2005).
 37. J. Boust et al., [arXiv:2206.15093](https://arxiv.org/abs/2206.15093) (2022).
 38. E. Belorizky, M. A. Fremy, J. P. Gavigan, D. Givord and H. S. Li, *Journal of Applied Physics* **61**, 3971 (1987).
+39. A. J. Newell, W. Williams and D. J. Dunlop, *Journal of Geophysical Research* **98**, 9551 (1993).
+40. J. Barzilai and J. M. Borwein, *IMA Journal of Numerical Analysis* **8**, 141 (1988).
+41. J. Fischbacher et al., *Applied Physics Letters* **111**, 072404 (2017), [arXiv:1708.01880](https://arxiv.org/abs/1708.01880).
+42. S. Bance, J. Fischbacher and T. Schrefl, *Journal of Applied Physics* **117**, 17A733 (2015), [arXiv:1603.08365](https://arxiv.org/abs/1603.08365).
+43. A. Aharoni, *Physical Review* **119**, 127 (1960).
