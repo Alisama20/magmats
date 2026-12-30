@@ -4,7 +4,24 @@ The format is the one of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-30
+
+### Added
+
+- `permanent_magnet` gives the anisotropy, the saturation, the anisotropy field and the largest energy product of a magnet at each temperature, with constrained Monte Carlo ([#16](https://github.com/Alisama20/magmats/issues/16)).
+- `neodymium_iron_boron`, the material of the strongest permanent magnets.
+- The anisotropy of an atom can have three constants: `anisotropy=(K1, K2, K3)`.
+- `quantum_exchange` changes the exchange of a metal at each temperature, so a simulation has the order of the quantum spin waves. `permanent_magnet(..., curie=585, metal=["Fe"])` uses it, and then its temperatures are the real ones.
+- A benchmark of permanent magnets against an exact law, another simulation and measurements.
+
+### Fixed
+
+- With exchange constants by kinds and distance, a pair of atoms had two constants if two distances of the same kinds differ less than 2 %. Now it takes the closest one ([#17](https://github.com/Alisama20/magmats/issues/17)).
+- `quantum_temperatures` and `magnons` were very slow on Windows for crystals with many atoms in the cell. With 56 atoms they now take seconds instead of minutes.
+
 ### Changed
+
+- The order of a crystal where all the exchange is positive comes at once, without the search for spirals.
 
 - The benchmark of quantum critical temperatures also has the crystal of diamond, where the difference is 3.2 % for equal spins of 1/2. The README said that it was always within 1.3 %.
 
@@ -79,6 +96,7 @@ First version as a package. The tag `coursework` has the notebooks of the Ising 
 
 - The English notebook had an error of syntax in the cell of the animation, so it did not run to the end.
 
+[0.5.0]: https://github.com/Alisama20/magmats/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Alisama20/magmats/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Alisama20/magmats/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Alisama20/magmats/compare/v0.1.0...v0.2.0

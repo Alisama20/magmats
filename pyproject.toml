@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "magmats"
-description = "Magnetic materials: Curie temperature, magnetization and magnetic cooling from exchange constants"
+description = "Magnetic materials: Curie temperature, magnetization, permanent magnets and magnetic cooling from exchange constants"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -12,6 +12,9 @@ authors = [{ name = "A. S. Amari Rabah" }]
 keywords = [
     "magnetism",
     "magnetic-materials",
+    "permanent-magnets",
+    "neodymium",
+    "magnetic-anisotropy",
     "curie-temperature",
     "magnetocaloric-effect",
     "magnetic-refrigeration",

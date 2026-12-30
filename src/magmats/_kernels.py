@@ -6,10 +6,11 @@ cell. The exchange, the anisotropy and the field have one row for each atom of t
 has the Dzyaloshinskii-Moriya vectors, or no columns if there are none.
 
 ``single`` has the energy of each spin on its own, as the components xx, yy, zz, xy, xz and yz of a
-tensor: the anisotropy, and the force between a dipole and its copies. ``dipoles`` has the same six
-components for each pair of atoms. Its axes are the first atom, the cells between both in the first
-two directions, the component, and the cells in the last direction with their atoms. It is empty
-without the force between dipoles.
+tensor: the anisotropy, and the force between a dipole and its copies. Its last two numbers multiply
+the fourth and sixth powers of the component z. ``dipoles`` has the six components of a tensor for
+each pair of atoms. Its axes are the first atom, the cells between both in the first two directions,
+the component, and the cells in the last direction with their atoms. It is empty without the force
+between dipoles.
 """
 
 import numpy as np
@@ -80,8 +81,24 @@ def _turn(spins, rows, i, x, y, z):
 @njit(cache=True)
 def _own(single, c, x, y, z):
     """Part of the energy of a spin that is only its own, with the opposite sign."""
-    xx, yy, zz, xy, xz, yz = single[c]
-    return xx * x * x + yy * y * y + zz * z * z + 2 * (xy * x * y + xz * x * z + yz * y * z)
+    xx, yy, zz, xy, xz, yz, four, six = single[c]
+    w = z * z
+    return (
+        xx * x * x + yy * y * y + (zz + (four + six * w) * w) * w
+        + 2 * (xy * x * y + xz * x * z + yz * y * z)
+    )  # fmt: skip
+
+
+@njit(cache=True)
+def _slope(single, c, x, y, z):
+    """Field on a spin from its own energy."""
+    xx, yy, zz, xy, xz, yz, four, six = single[c]
+    w = z * z
+    return (
+        2 * (xx * x + xy * y + xz * z),
+        2 * (xy * x + yy * y + yz * z),
+        2 * (xz * x + yz * y + (zz + (2 * four + 3 * six * w) * w) * z),
+    )
 
 
 @njit(cache=True)
@@ -251,12 +268,10 @@ def _align(spins, rows, neighbours, planar, axial, twist, dipoles, single, low, 
             most = max(most, abs(new - sz))
             _turn(spins, rows, i, 0.0, 0.0, new)
             continue
-        # The part of the spin on its own. Without the lowest value of its tensor, a step never
-        # raises the energy.
-        xx, yy, zz, xy, xz, yz = single[c]
-        x += 2 * ((xx - low[c]) * sx + xy * sy + xz * sz)
-        y += 2 * (xy * sx + (yy - low[c]) * sy + yz * sz)
-        z += 2 * (xz * sx + yz * sy + (zz - low[c]) * sz)
+        # The part of the spin on its own. Without its lowest curvature, a step never raises the
+        # energy.
+        dx, dy, dz = _slope(single, c, sx, sy, sz)
+        x, y, z = x + dx - 2 * low[c] * sx, y + dy - 2 * low[c] * sy, z + dz - 2 * low[c] * sz
         size = np.sqrt(x * x + y * y + z * z)
         if size < 1e-12:
             continue
@@ -291,6 +306,107 @@ def cool(
             if change < 1e-8:
                 break
         energies[r] = energy(own, neighbours, planar, axial, twist, dipoles, single, field)
+
+
+@njit(cache=True)
+def _pairs(spins, rows, args, axis, moments, total, beta, reach):
+    """Move the spins in pairs that keep the direction of the whole moment.
+
+    The rule is the one of Asselin et al., for atoms with different moments. It gives the size of
+    the whole moment and the number of moves.
+    """
+    neighbours, planar, axial, twist, dipoles, single, field = args
+    ax, ay, az = axis
+    cell, moved = len(planar), 0
+    for i in range(len(spins)):
+        j = np.random.randint(len(spins) - 1)
+        j += j >= i
+        c, d = i % cell, j % cell
+        ix, iy, iz = spins[i]
+        jx, jy, jz = spins[j]
+        # Small and large moves, and each one has the same probability as the opposite one.
+        size = reach * np.random.random()
+        nx = ix + size * np.random.standard_normal()
+        ny = iy + size * np.random.standard_normal()
+        nz = iz + size * np.random.standard_normal()
+        size = 1 / np.sqrt(nx * nx + ny * ny + nz * nz)
+        nx, ny, nz = nx * size, ny * size, nz * size
+        # The other spin takes the part of the change that is across the direction.
+        ratio = moments[c] / moments[d]
+        dx, dy, dz = ratio * (ix - nx), ratio * (iy - ny), ratio * (iz - nz)
+        along = dx * ax + dy * ay + dz * az
+        old = jx * ax + jy * ay + jz * az
+        px, py, pz = (
+            jx - old * ax + dx - along * ax,
+            jy - old * ay + dy - along * ay,
+            jz - old * az + dz - along * az,
+        )
+        new = 1 - px * px - py * py - pz * pz
+        if new <= 0:
+            continue
+        new = np.sqrt(new) if old > 0 else -np.sqrt(new)
+        px, py, pz = px + new * ax, py + new * ay, pz + new * az
+        change = moments[c] * ((nx - ix) * ax + (ny - iy) * ay + (nz - iz) * az)
+        after = total + change + moments[d] * (new - old)
+        if after <= 0:
+            continue
+        x, y, z = _local_field(spins, rows, i, c, neighbours, planar, axial, twist, dipoles, field)
+        cost = _own(single, c, ix, iy, iz) - _own(single, c, nx, ny, nz)
+        cost -= x * (nx - ix) + y * (ny - iy) + z * (nz - iz)
+        _turn(spins, rows, i, nx, ny, nz)
+        x, y, z = _local_field(spins, rows, j, d, neighbours, planar, axial, twist, dipoles, field)
+        cost += _own(single, d, jx, jy, jz) - _own(single, d, px, py, pz)
+        cost -= x * (px - jx) + y * (py - jy) + z * (pz - jz)
+        chance = (after / total) ** 2 * abs(old / new) * np.exp(-beta * cost)
+        if np.random.random() < chance:
+            _turn(spins, rows, j, px, py, pz)
+            total = after
+            moved += 1
+        else:
+            _turn(spins, rows, i, ix, iy, iz)
+    return total, moved
+
+
+@njit(cache=True, parallel=True)
+def hold(
+    spins, neighbours, planar, axial, twist, dipoles, single, moments, axes, temperatures, warm,
+    steps, seeds, series,
+):  # fmt: skip
+    """Simulate copies whose whole moment has a fixed direction.
+
+    It saves the size of the moment, and the change of the energy if all the spins turn from the
+    axis z to the axis x.
+    """
+    field = np.zeros(len(planar))
+    for r in prange(len(temperatures)):
+        np.random.seed(seeds[r])
+        own = spins[r]
+        rows = _rows(own, dipoles)
+        args = (neighbours, planar, axial, twist, dipoles, single, field)
+        axis = (axes[r, 0], axes[r, 1], axes[r, 2])
+        reach = 1.0
+        for step in range(warm + steps):
+            total = 0.0
+            for i in range(len(own)):
+                c = i % len(planar)
+                along = own[i, 0] * axis[0] + own[i, 1] * axis[1] + own[i, 2] * axis[2]
+                total += moments[c] * along
+            total, moved = _pairs(own, rows, args, axis, moments, total, 1 / temperatures[r], reach)
+            if step < warm:
+                # The best reach accepts about a third of the moves.
+                reach = min(3.0, max(0.01, reach * (0.7 + moved / len(own))))
+                continue
+            slope = 0.0
+            for i in range(len(own)):
+                c = i % len(planar)
+                sx, sy, sz = own[i]
+                x, _, z = _local_field(
+                    own, rows, i, c, neighbours, planar, axial, twist, dipoles, field
+                )
+                dx, _, dz = _slope(single, c, sx, sy, sz)
+                slope += (z + dz) * sx - (x + dx) * sz
+            series[r, step - warm, 0] = total
+            series[r, step - warm, 1] = slope
 
 
 @njit(cache=True, fastmath=True)

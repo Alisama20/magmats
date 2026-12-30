@@ -6,19 +6,20 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Alisama20/magmats/blob/main/examples/magmats.ipynb)
 
-**From exchange constants to the properties of a magnet: critical temperature, magnetization and magnetic cooling, in real units and with errors.**
+**From exchange constants to the properties of a magnet: critical temperature, magnetization, anisotropy and magnetic cooling, in real units and with errors.**
 
-Calculations of electrons give the exchange between two atoms. A designer needs to know at what temperature the magnet stops working, or how many degrees it cools a refrigerator. `magmats` goes from the first to the second with a Monte Carlo simulation of the spins, in a few lines of Python.
+Calculations of electrons give the exchange between two atoms. A designer needs to know how strong the magnet of a hot motor is, or how many degrees another one cools a refrigerator. `magmats` goes from the first to the second with a Monte Carlo simulation of the spins, in a few lines of Python.
 
 <img width="860" alt="Magnetization of cobalt, iron, gadolinium and chromium triiodide against temperature. It falls to zero at the measured Curie temperatures" src="docs/images/magnetization.png">
 
+- **Permanent magnets**: anisotropy, saturation and anisotropy field at the temperature of a motor, for neodymium magnets and for your own material.
 - **Any order**: ferromagnets, antiferromagnets, ferrimagnets and spirals. The program finds the order by itself.
 - **Skyrmions**: Dzyaloshinskii-Moriya exchange, the state with the least energy, and its topological charge.
 - **Quantum critical temperatures**: the first quantum change comes from the simulation, for any crystal and without parameters.
 - **Force between dipoles**: with all the copies of the block, for magnets with a low critical temperature and for the stripes of thin films.
 - **Real temperatures**: a correction with quantum spin waves for the magnetization, without parameters, and the energies of the waves.
 - **From first principles**: it reads the files of [TB2J](https://github.com/mailhexu/TB2J).
-- **Materials** ready to use: iron, cobalt, nickel, gadolinium, yttrium iron garnet, a layer of CrI₃ and a layer of iron with skyrmions, with the source of each constant.
+- **Materials** ready to use: Nd₂Fe₁₄B, iron, cobalt, nickel, gadolinium, yttrium iron garnet, a layer of CrI₃ and a layer of iron with skyrmions, with the source of each constant.
 - **Critical temperature** without a guess and with its error, for crystals, layers and films.
 - **Magnetic cooling**: change of entropy, rise of the temperature and refrigerant capacity.
 - **Compared with papers**: each result in the [table](#accuracy) has a reference.
@@ -91,6 +92,27 @@ run.sublattices  # Bohr magnetons for each atom: -3.97 and 3.60
 ```
 
 <img width="560" alt="Moments of the two kinds of iron and of the whole crystal of yttrium iron garnet against temperature. They have opposite signs and end at 520 kelvin" src="docs/images/garnet.png">
+
+## Permanent magnets
+
+The magnets of electric motors and wind turbines work at 100 to 200 °C. There they have less magnetization, and much less anisotropy, which is what protects them from an opposite field. This is Nd₂Fe₁₄B, the material of neodymium magnets, at 20, 100 and 200 °C:
+
+```python
+from magmats import neodymium_iron_boron, permanent_magnet
+
+magnet = neodymium_iron_boron()
+found = permanent_magnet(magnet, [293, 373, 473], size=4, curie=585, metal=["Fe"], seed=1)
+found.saturation  # tesla: 1.53, 1.38 and 1.13
+found.anisotropy[:, 0]  # K1 in MJ/m3: 3.3, 2.7 and 1.5
+found.anisotropy_field  # tesla: 5.4, 4.9 and 3.4
+found.energy_product  # the largest one, in kJ/m3: 468, 378 and 254
+```
+
+<img width="860" alt="Two charts of Nd2Fe14B against temperature. The saturation falls from 1.8 to 0.8 tesla, and the lines are close to the measurements. The first constant of the anisotropy is negative below 145 kelvin, has a maximum at 230 kelvin and falls to zero at the critical temperature" src="docs/images/permanent.png">
+
+The constants come from first principles, and the only measurement is the critical temperature, 585 K. Below 135 K the magnetization of the real material leans from its axis, and here it does it below 150 K. `curie` and `metal` give the iron the order of its quantum spin waves at each temperature. Without them it is a simulation of classical spins, for magnets with an unknown critical temperature.
+
+For your own magnet, give the anisotropy of each kind of atom, with one, two or three constants: `anisotropy={"Fe": 0.5, "Nd": (-136, 267, -143)}`. A real magnet has defects, and its coercive field is several times smaller than the anisotropy field.
 
 ## Magnetic cooling
 
@@ -220,6 +242,29 @@ These blocks have 16000 atoms (`size=20`). The result at 5 T is 14 % low. Anothe
 
 The critical temperatures are from [`curie.py`](benchmarks/curie.py).
 
+| Permanent magnets | `magmats` | Known | Source of the known value |
+|---|---|---|---|
+| Exponent of the anisotropy of an atom against the magnetization | 2.99 to 3.04 | 3 | exact when it is cold [27] |
+| Nd₂Fe₁₄B, temperature of mean field, constants from [28] | 1171 K | 1171 K | calculation [28] |
+| Nd₂Fe₁₄B, critical temperature | 878(2) K | 870 K | simulation [28] |
+| Nd₂Fe₁₄B, K₁ at 200 K | 3.01(7) MJ/m³ | 2.99 MJ/m³ | simulation [28] |
+| Nd₂Fe₁₄B, K₁ at 300 K | 3.37(7) MJ/m³ | 3.20 MJ/m³ | simulation [28] |
+| Nd₂Fe₁₄B, K₁ at 400 K | 2.80(6) MJ/m³ | 2.43 MJ/m³ | simulation [28] |
+
+These rows do not use `curie`, so their temperatures are the ones of classical spins. The simulation of the last three has exchange up to 10.6 Å, and this package up to 3.52 Å. That is the difference when it is hot: with exchange up to 8.8 Å I get 2.39(17) at 400 K.
+
+| Nd₂Fe₁₄B with `curie` | Saturation (T) | Measured [29] | K₁ (MJ/m³) | Measured [30] | K₂ (MJ/m³) | Measured [30] |
+|---|---|---|---|---|---|---|
+| 200 K | 1.67 | 1.75 | 3.08(10) | 4.43 | 3.9(2) | 3.5 |
+| 250 K | 1.60 | 1.68 | 3.59(9) | 4.74 | 1.7(2) | 2.0 |
+| 293 K | 1.54 | 1.61 | 3.46(8) | 4.02 | 0.8(2) | 0.9 |
+| 373 K | 1.38 | 1.46 | 2.69(6) | 2.54 | 0.1(1) | 0.6 |
+| 423 K | 1.27 | 1.33 | 2.05(6) | 1.97 | 0.1(1) | 0.3 |
+| 473 K | 1.13 | 1.19 | 1.53(6) | 1.15 | -0.1(1) | 0.2 |
+| 523 K | 0.96 | 0.99 | 0.84(6) | 0.72 | 0.2(1) | 0.1 |
+
+The saturation is about 5 % low, and a third of this is from the calculated moments. Between 20 and 100 °C it falls 0.125 % for each kelvin, and the measured one 0.119 %. K₁ is about 15 % low at 20 °C and 6 % high at 100 °C. It is worse when it is colder: the maximum is a quarter too low, and the magnetization leans from the axis below 150 K instead of 135 K. At 200 °C K₁ is a third too high. Two errors also cancel in part. At 20 °C the iron makes 2.2 MJ/m³ of K₁ here, and in Y₂Fe₁₄B, which only has the iron, the measured value is about 1 MJ/m³ [29]. The neodymium makes 1.2 MJ/m³, and it is too little because its spin is a classical vector ([#19](https://github.com/Alisama20/magmats/issues/19)). The measured numbers are from the figures of two papers, and I interpolate between their points. These rows are from [`permanent.py`](benchmarks/permanent.py).
+
 | Spirals and skyrmions | `magmats` | Known | Source of the known value |
 |---|---|---|---|
 | Layers of triangles with opposite spins, critical temperature | 0.9520(9) | 0.957 | simulation [14] |
@@ -300,6 +345,7 @@ In the metals this package has ten shells of neighbours, and the calculation has
 - `ground_state` gives the best of its copies. With many states of almost the same energy, there can be a better one.
 - `read_tb2j` does not read the symmetric anisotropic exchange.
 - The atoms have fixed places, so there are no random alloys yet.
+- `permanent_magnet` does not have the change of the energy with the angle around the axis z, the defects of a real magnet or its own field.
 - The number of steps is not a time. For the dynamics of the spins use [VAMPIRE](https://vampire.york.ac.uk/), [Spirit](https://spirit-code.github.io/), [UppASD](https://github.com/UppASD/UppASD) or [Sunny](https://github.com/SunnySuite/Sunny.jl).
 - With dipoles each atom feels all the others, so the time grows with the square of the number of atoms. Use up to some thousands.
 - A crystal with dipoles is a long needle or a sample with domains. Its surface makes no field.
@@ -307,7 +353,7 @@ In the metals this package has ten shells of neighbours, and the calculation has
 
 ## Examples
 
-The [notebook](examples/magmats.ipynb) has a short tour, and it also works [in the browser](https://colab.research.google.com/github/Alisama20/magmats/blob/main/examples/magmats.ipynb). [`magnetization.py`](examples/magnetization.py), [`garnet.py`](examples/garnet.py), [`cooling.py`](examples/cooling.py), [`skyrmions.py`](examples/skyrmions.py), [`quantum.py`](examples/quantum.py), [`dipoles.py`](examples/dipoles.py) and [`domains.py`](examples/domains.py) make the pictures of this page. They need Matplotlib: `pip install "magmats[examples]"`.
+The [notebook](examples/magmats.ipynb) has a short tour, and it also works [in the browser](https://colab.research.google.com/github/Alisama20/magmats/blob/main/examples/magmats.ipynb). [`magnetization.py`](examples/magnetization.py), [`garnet.py`](examples/garnet.py), [`permanent.py`](examples/permanent.py), [`cooling.py`](examples/cooling.py), [`skyrmions.py`](examples/skyrmions.py), [`quantum.py`](examples/quantum.py), [`dipoles.py`](examples/dipoles.py) and [`domains.py`](examples/domains.py) make the pictures of this page. They need Matplotlib: `pip install "magmats[examples]"`.
 
 [The method](docs/method.md) explains the equations and the algorithms.
 
@@ -343,6 +389,10 @@ Bugs, questions and new materials are welcome in the [issues](https://github.com
 24. A. Biltmo and P. Henelius, *Physical Review B* **76**, 054423 (2007) and *Europhysics Letters* **87**, 27007 (2009).
 25. A. B. MacIsaac, J. P. Whitehead, M. C. Robinson and K. De'Bell, *Physical Review B* **51**, 16033 (1995).
 26. R. Bärwolf, A. Sushchyev, F. Parisen Toldin and S. Wessel, *Physical Review B* **111**, 085136 (2025).
+27. H. B. Callen and E. Callen, *Journal of Physics and Chemistry of Solids* **27**, 1271 (1966).
+28. Y. Toga, M. Matsumoto, S. Miyashita, H. Akai, S. Doi, T. Miyake and A. Sakuma, *Physical Review B* **94**, 174433 (2016).
+29. S. Hirosawa et al., *Journal of Applied Physics* **59**, 873 (1986), in the figure of Q. Gong et al., *Physical Review B* **99**, 214409 (2019).
+30. K.-D. Durst and H. Kronmüller, *Journal of Magnetism and Magnetic Materials* **59**, 86 (1986), in the figure of [28].
 
 ## Author
 

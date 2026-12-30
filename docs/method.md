@@ -10,6 +10,8 @@ E = -\sum_{i \lt j} J_{ij} \left( e_i^x e_j^x + e_i^y e_j^y + a\, e_i^z e_j^z \r
 
 The exchange $`J`$ aligns the neighbours, $`K`$ and $`a`$ make the axis z easy or hard, and $`\mu`$ is the moment of an atom in the field $`B`$. The vector $`D`$ of Dzyaloshinskii and Moriya [12, 13] makes an angle between two neighbours. At an interface it is in the layer and perpendicular to the bond, and in the bulk of some crystals it is along the bond. Each pair is counted once. Some papers count it twice, or use spins of length $`S`$. Then their constants need a factor, two or $`S^2`$. If the constants come from magnons, the critical temperature needs the square of the length of a quantum spin, $`S(S+1)`$, instead of $`S^2`$. El Mendili and Zhitomirsky [16] prove that this is the first term of a series in $`1/S(S+1)`$. In BiFeO₃ it makes the temperature 1.4 times higher. `curie_temperature(material, spin=S)` uses this length, and also the [next term](#critical-temperature-of-quantum-spins). With `ising=True` the spins only point up or down.
 
+The anisotropy of an atom can have up to three constants, $`K_1 \sin^2 \theta + K_2 \sin^4 \theta + K_3 \sin^6 \theta`$, with the angle $`\theta`$ from the axis z. With only the first one it is the same as in the formula, except for a constant.
+
 With `dipoles=True` there is also the magnetic force between all the moments,
 
 ```math
@@ -165,6 +167,42 @@ The mean over $`q`$ is an integral with more points near zero, where the energie
 
 The method needs constants for spins of length $`S`$. In a metal the constants of first principles give a good critical temperature without the last factor, and there only $`T`$ divided by its value at the critical temperature has a meaning. The constants of yttrium iron garnet in this package are $`J S (S + 1)`$, with the $`J`$ of Cherepanov, Kolokolov and L'vov [19] and $`S = 5/2`$, so its critical temperature already has the factor. For its waves use `magnons(material, waves, spin=3.5)`, which gives the energies with $`J S`$.
 
+## Permanent magnets
+
+The anisotropy of a hot magnet is not the one of its atoms, because their spins do not point in the same direction. `permanent_magnet` uses the constrained Monte Carlo of Asselin and others [27]: the magnetization has a fixed direction, at an angle $`\theta`$ from the axis z, and the spins move under it. Two atoms move at the same time. The first one turns at random, and the second one cancels the change of the moment across the direction. I use moments of any size, as Toga and others [28] do. The move is accepted with the probability
+
+```math
+\min \left[ 1, \; \left( \frac{M'}{M} \right)^2 \left| \frac{e_{j \parallel}}{e'_{j \parallel}} \right| e^{-\Delta E / kT} \right] ,
+```
+
+where $`M`$ is the size of the moment, $`j`$ is the second atom, $`\parallel`$ is the component along the direction, and the prime is the value after the move.
+
+The slope of the free energy is the mean of the change of the energy when all the spins turn together. A fit of eight angles gives the constants of the whole magnet:
+
+```math
+\frac{\partial F}{\partial \theta} = \left\langle \frac{\partial E}{\partial \theta} \right\rangle = \sin 2 \theta \left( K_1 + 2 K_2 \sin^2 \theta + 3 K_3 \sin^4 \theta \right) .
+```
+
+The energy of `Nd2Fe14B` also changes a little with the angle around the axis z, and this package does not have it.
+
+From the constants and the magnetization $`M_s`$ in A/m come the saturation $`\mu_0 M_s`$, the anisotropy field $`2 K_1 / M_s`$, which is where a perfect magnet without its own field turns around at once, and the largest energy product, $`\mu_0 M_s^2 / 4`$. A real magnet has defects, and its coercive field is several times smaller.
+
+### The temperature of a metal
+
+In a metal and at room temperature a classical simulation has too much disorder, and the last section only corrects the temperature after the simulation. This is not good for `Nd2Fe14B`. The iron is far from its critical temperature and its waves are quantum. The neodymium feels a weak exchange, and it is hot already at 200 K.
+
+`quantum_exchange` gives each temperature its own exchange between the atoms of the metal, and nothing else changes. With the waves of these atoms alone, the order $`m`$ of the quantum spins and of the classical ones comes from
+
+```math
+m = C \left( \Phi(T, m) \right) \qquad \text{and} \qquad m = L \left( x(T', m) \right) .
+```
+
+These two equations also have a critical temperature. It is not very good, but the order against $`T / T_c`$ is, and it only depends on the shape of the exchange. So I take the measured critical temperature for the quantum spins, and the one of `curie_temperature` for the classical ones. If the real temperature $`T`$ has the order of the simulation at $`T'`$, the exchange is multiplied by $`T / T'`$. A simulation at $`T`$ has then iron with the disorder of $`T'`$, and neodymium with its own heat.
+
+Other simulations of this magnet correct the temperature with a power of $`T / T_c`$. Gong and others [30] fit one power to the measured magnetization, and Naden [31] writes that each kind of atom can have its own one. Here the correction comes from the spin waves, without a fit.
+
+The scale of the exchange of the metal has no effect on the result. The one between the metal and the rare earth does. The rare earth is still a classical vector. One ion of neodymium with its ten quantum levels, in the same crystal field and the same exchange, gives 3.5 MJ/m³ at 293 K, and the classical one 0.8 MJ/m³.
+
 ## Magnetic cooling
 
 The entropy falls when a field aligns the spins. The relation of Maxwell gives the change,
@@ -206,8 +244,9 @@ Each copy is divided into 8 blocks of steps. The error of a quantity comes from 
 | CrI₃ | nearest neighbours, from first principles | Torelli and Olsen [8] |
 | Yttrium iron garnet | three shells, from magnons | Barker and Bauer [10] |
 | Layer of iron between palladium and iridium | nine shells and $`D`$, from first principles | Böttcher et al. [15] |
+| Nd₂Fe₁₄B | pairs up to 3.52 Å, from first principles, and the crystal field of neodymium | Toga et al. [28] |
 
-The constants of [7] and [15] and the ones of TB2J [11] count each pair twice, so they are multiplied by two here. The ones of [8] are for spins of length 3/2. A test checks both changes with other numbers of the papers: the temperature of mean field and the gap of the magnons.
+The constants of [7], [15] and [28] and the ones of TB2J [11] count each pair twice, so they are multiplied by two here. The ones of [8] are for spins of length 3/2. I read the ones of [28] from a figure, and the temperature of mean field is the one of the paper, 1171 K. A test checks both changes with other numbers of the papers: the temperature of mean field and the gap of the magnons.
 
 ## Tests
 
@@ -226,6 +265,9 @@ The constants of [7] and [15] and the ones of TB2J [11] count each pair twice, s
 - Spin waves of a ferromagnet, an antiferromagnet, spins at 120 degrees and a spiral with $`D`$ against exact formulas, and the stiffness of the garnet against the one of [20].
 - The part of the spin that four antiferromagnets lose at zero temperature.
 - The three limits of the real temperature.
+- The slope of the energy and the moment of two different atoms with a fixed direction, against an integral.
+- The three constants of a cold magnet, and the law of Callen and Callen [29] when it is warm.
+- The order with `quantum_exchange` against `quantum_temperatures`.
 - The quantum change $`w`$ against the exact levels of two spins of length 8, with anisotropy and with $`D`$.
 - Critical temperatures of two models with spins of 1 against series.
 - The sums of the force between dipoles against known patterns [26], against a larger cell and in the three dimensions.
@@ -263,3 +305,8 @@ The constants of [7] and [15] and the ones of TB2J [11] count each pair twice, s
 24. D. A. Garanin, K. Kladko and P. Fulde, *European Physical Journal B* **14**, 293 (2000).
 25. T. Holstein and H. Primakoff, *Physical Review* **58**, 1098 (1940).
 26. J. M. Luttinger and L. Tisza, *Physical Review* **70**, 954 (1946).
+27. P. Asselin et al., *Physical Review B* **82**, 054415 (2010).
+28. Y. Toga, M. Matsumoto, S. Miyashita, H. Akai, S. Doi, T. Miyake and A. Sakuma, *Physical Review B* **94**, 174433 (2016).
+29. H. B. Callen and E. Callen, *Journal of Physics and Chemistry of Solids* **27**, 1271 (1966).
+30. Q. Gong, M. Yi, R. F. L. Evans, B.-X. Xu and O. Gutfleisch, *Physical Review B* **99**, 214409 (2019).
+31. A. J. Naden, [doctoral thesis](https://etheses.whiterose.ac.uk/id/eprint/37043/), University of York (2023).

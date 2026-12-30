@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from itertools import product
 
@@ -17,6 +17,8 @@ from .simulate import _BLOCKS, Simulation, _cells, _each_step, _first_spins, _ru
 
 Array = NDArray[np.float64]
 Complex = NDArray[np.complex128]
+
+LITTLE = 1e-4  # order of a magnet that is almost at its critical temperature
 
 
 def magnons(
@@ -114,43 +116,63 @@ def quantum_temperatures(run: Simulation, spin: float | Mapping[str, float] | No
     size = max(4, round((27_000 / material.crystal.atoms) ** (1 / 3)))
     if material.crystal.dimension < 3:
         size *= 4
-    waves, weights = _grid(size, material.crystal.dimension)
-    cell = _magnetic_cell(material)
-    energies, parts, zero = _spin_waves(material, waves / np.array(cell), lengths)
-    energies = energies / BOLTZMANN
-
-    # Atoms with the same kind have the same disorder.
-    kinds = np.array(material.crystal.kinds * int(np.prod(cell)))
-    names = list(dict.fromkeys(material.crystal.kinds))
-    share = np.array([np.mean(kinds == name) for name in names])
-    length = np.array([lengths[material.crystal.kinds.index(name)] for name in names])
-    parts = np.stack([parts[:, kinds == name].mean(axis=1) for name in names])
-    parts = parts * weights[:, None]
-    rest = np.array([weights @ zero[:, kinds == name].mean(axis=1) for name in names])
-    inverse = (parts / energies).sum(axis=(1, 2))
-
-    def order(temperature: float, size: float) -> float:
-        """Order with quantum waves whose energies are softer by the order itself."""
-        with np.errstate(over="ignore"):
-            number = 1 / np.expm1(energies * size / temperature)
-        waves_ = (parts * number).sum(axis=(1, 2)) + rest
-        return float(share @ [_callen(n, s) for n, s in zip(waves_, length, strict=True)])
+    order = _Order(material, lengths, size)
 
     out = np.empty(run.temperatures.size)
     for i, (classical, size_) in enumerate(
         zip(run.temperatures.ravel(), run.order.ravel(), strict=True)
     ):
         size = float(max(size_, 1e-6))
-        disorder = classical * inverse / (size * length)
-        target = float(share @ [_langevin(1 / x) for x in disorder])
-        cold, hot = 1e-3 * classical, 2 * classical * (1 + 1 / length.min())
-        if order(cold, size) < target:
+        target = order.classical(classical, size)
+        cold, hot = 1e-3 * classical, 2 * classical * (1 + 1 / lengths.min())
+        if order.quantum(cold, size) < target:
             out[i] = np.nan
             continue
-        while order(hot, size) > target:
+        while order.quantum(hot, size) > target:
             hot *= 2
-        out[i] = brentq(lambda t, s=size, m=target: order(t, s) - m, cold, hot, rtol=1e-6)
+        out[i] = brentq(lambda t, s=size, m=target: order.quantum(t, s) - m, cold, hot, rtol=1e-6)
     return np.asarray(out.reshape(run.temperatures.shape))
+
+
+class _Order:
+    """Order of a magnet with classical or with quantum spin waves.
+
+    The energies of the waves are softer by a number, which is usually the order itself.
+    """
+
+    def __init__(self, material: Material, lengths: Array, size: int) -> None:
+        waves, weights = _grid(size, material.crystal.dimension)
+        cell = _magnetic_cell(material)
+        energies, parts, zero = _spin_waves(material, waves / np.array(cell), lengths)
+        self.energies = energies / BOLTZMANN
+        # Atoms with the same kind have the same disorder.
+        kinds = np.array(material.crystal.kinds * int(np.prod(cell)))
+        names = list(dict.fromkeys(material.crystal.kinds))
+        self.share = np.array([np.mean(kinds == name) for name in names])
+        self.length = np.array([lengths[material.crystal.kinds.index(name)] for name in names])
+        parts = np.stack([parts[:, kinds == name].mean(axis=1) for name in names])
+        self.parts = parts * weights[:, None]
+        self.rest = np.array([weights @ zero[:, kinds == name].mean(axis=1) for name in names])
+        self.inverse = (self.parts / self.energies).sum(axis=(1, 2))
+
+    def classical(self, temperature: float, soft: float) -> float:
+        """Order with classical waves."""
+        disorder = temperature * self.inverse / (soft * self.length)
+        return float(self.share @ [_langevin(1 / x) for x in disorder])
+
+    def quantum(self, temperature: float, soft: float) -> float:
+        """Order with quantum waves."""
+        with np.errstate(over="ignore"):
+            number = 1 / np.expm1(self.energies * soft / temperature)
+        waves = (self.parts * number).sum(axis=(1, 2)) + self.rest
+        return float(self.share @ [_callen(n, s) for n, s in zip(waves, self.length, strict=True)])
+
+    def critical(self, order: Callable[[float, float], float]) -> float:
+        """Temperature in kelvin where the order goes away."""
+        hot = 1.0
+        while order(hot, LITTLE) > LITTLE:
+            hot *= 2
+        return float(brentq(lambda t: order(t, LITTLE) - LITTLE, hot / 1e3, hot, rtol=1e-9))
 
 
 def _spins(material: Material, spin: float | Mapping[str, float] | None) -> Array:
@@ -266,7 +288,12 @@ def _spin_waves(material: Material, waves: Array, lengths: Array) -> tuple[Array
         normal += np.einsum("ia,wijab,jb->wij", across, parts, across.conj())
         opposite += np.einsum("ia,wijab,jb->wij", across.conj(), parts, across)
         pair += np.einsum("ia,wijab,jb->wij", across, parts, across)
-    easy = np.tile(material.anisotropies, len(cells))
+    # The higher constants only change the energy of the spins that are not along the axis z.
+    constants = np.tile(material._constants, (len(cells), 1))
+    square = 1 - spins[:, 2] ** 2
+    easy = (
+        constants @ [1.0, 0.0, 0.0] + (2 * constants[:, 1] + 3 * constants[:, 2] * square) * square
+    )
     fields[:, 2] += 2 * easy * spins[:, 2]
     along = (fields * spins).sum(axis=1)
     if np.abs(np.cross(fields, spins)).max() > 1e-6 * np.abs(fields).max():
@@ -282,7 +309,8 @@ def _spin_waves(material: Material, waves: Array, lengths: Array) -> tuple[Array
 
 def _upright(material: Material) -> bool:
     """Whether the spins of an order without turns can point along the axis z."""
-    return material.easy_axis or not (material.axial < 1 or bool(np.any(material.anisotropies < 0)))
+    flat = np.any(material._constants.sum(axis=1) < 0)
+    return material.easy_axis or not (material.axial < 1 or bool(flat))
 
 
 def _bogoliubov(matrix: Complex, scale: float) -> tuple[Array, Array, Array]:
@@ -297,7 +325,8 @@ def _bogoliubov(matrix: Complex, scale: float) -> tuple[Array, Array, Array]:
     signs = np.repeat([1.0, -1.0], count)
     values, vectors = np.linalg.eigh(root @ (signs[:, None] * root.conj().transpose(0, 2, 1)))
     energies, vectors = values[:, count:], vectors[:, :, count:]
-    waves = np.linalg.solve(root, vectors * np.sqrt(energies)[:, None, :])
+    # The inverse of the root times each vector, which needs no slow system of equations.
+    waves = signs[:, None] * (root.conj().transpose(0, 2, 1) @ vectors) / np.sqrt(energies)[:, None]
     parts = np.abs(waves) ** 2
     up, down = parts[:, :count], parts[:, count:]
     return energies, up + down, down.sum(axis=2)
@@ -305,6 +334,8 @@ def _bogoliubov(matrix: Complex, scale: float) -> tuple[Array, Array, Array]:
 
 def _longer(material: Material, lengths: Array) -> Material:
     """Material whose spins have the length of quantum spins, the root of S (S + 1)."""
+    if np.any(material._constants[:, 1:]):
+        raise ValueError("the quantum change is only for the first constant of the anisotropy")
     squares = lengths * (lengths + 1)
     roots = np.sqrt(squares) / lengths
     bonds = []

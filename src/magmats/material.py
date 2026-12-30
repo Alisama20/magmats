@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from itertools import product
-from typing import Final, Literal, cast
+from typing import Any, Final, Literal, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -42,6 +42,7 @@ Exchange = (
     | Mapping[tuple[float, float, float], float]
     | Mapping[tuple[str, str, float], float]
 )
+Anisotropy = float | Sequence[float] | Mapping[str, float | Sequence[float]]
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,7 @@ class Material:
 
     .. math:: E = -\sum_{i<j} J_{ij}\,(e_i^x e_j^x + e_i^y e_j^y + a\,e_i^z e_j^z)
               - \sum_{i<j} D_{ij} \cdot (e_i \times e_j)
-              - \sum_i K_i (e_i^z)^2 - \sum_i \mu_i B e_i^z .
+              + \sum_i K_i \sin^2 \theta_i - \sum_i \mu_i B e_i^z .
 
     Each pair is counted once.
 
@@ -110,7 +111,9 @@ class Material:
         dictionary from kinds of atoms to numbers.
     anisotropy
         Energy :math:`K` in meV for each atom, also as a number or a dictionary. If it is
-        positive the axis z is easy.
+        positive the axis z is easy. It can also be up to three numbers, for the energy
+        :math:`K_1 \sin^2 \theta + K_2 \sin^4 \theta + K_3 \sin^6 \theta`, where
+        :math:`\theta` is the angle between the spin and the axis z.
     axial
         Ratio :math:`a` between the exchange of the component z and the one of the others.
     ising
@@ -146,7 +149,7 @@ class Material:
     crystal: Crystal
     exchange: Exchange = field(hash=False)
     moment: float | Mapping[str, float] = field(default=1.0, hash=False)
-    anisotropy: float | Mapping[str, float] = field(default=0.0, hash=False)
+    anisotropy: Anisotropy = field(default=0.0, hash=False)
     axial: float = 1.0
     ising: bool = False
     dmi: Sequence[float] = field(default=(), hash=False)
@@ -165,6 +168,8 @@ class Material:
                 raise ValueError(f"{name} has to be positive")
         if not np.all(self.moments > 0):
             raise ValueError("moment has to be positive")
+        if not np.all(np.isfinite(self._constants)):
+            raise ValueError("the anisotropy has to be a number")
         if not np.all(np.isfinite([bond.exchange for bond in self.bonds])):
             raise ValueError("the exchange has to be a number")
         if self.dmi_axis not in ("interface", "bulk"):
@@ -190,15 +195,29 @@ class Material:
         """Moment of each atom of the cell in Bohr magnetons."""
         return self._each(self.moment)
 
+    @cached_property
+    def _constants(self) -> NDArray[np.float64]:
+        """The three constants of the anisotropy of each atom of the cell in meV."""
+        values: Any = self.anisotropy
+        if not isinstance(values, Mapping):
+            values = dict.fromkeys(self.crystal.kinds, values)
+        full = {}
+        for kind, value in values.items():
+            numbers = np.atleast_1d(np.asarray(value, dtype=float))
+            if numbers.ndim != 1 or not 1 <= len(numbers) <= 3:
+                raise ValueError("the anisotropy has one, two or three numbers for each atom")
+            full[kind] = np.pad(numbers, (0, 3 - len(numbers)))
+        return np.stack([self._each({k: v[n] for k, v in full.items()}) for n in range(3)], axis=1)
+
     @property
     def anisotropies(self) -> NDArray[np.float64]:
-        """Anisotropy of each atom of the cell in meV."""
-        return self._each(self.anisotropy)
+        """First constant of the anisotropy of each atom of the cell in meV."""
+        return np.asarray(self._constants[:, 0])
 
     @property
     def easy_axis(self) -> bool:
-        """Whether the spins prefer the axis z."""
-        return self.ising or self.axial > 1 or bool(np.any(self.anisotropies > 0))
+        """Whether the spins prefer the axis z to the plane across it."""
+        return self.ising or self.axial > 1 or bool(np.any(self._constants.sum(axis=1) > 0))
 
     @cached_property
     def twisted(self) -> bool:
@@ -310,6 +329,8 @@ class Material:
         with steps that get smaller.
         """
         dimension = self.crystal.dimension
+        if not self.twisted and all(bond.exchange >= 0 for bond in self.bonds):
+            return np.empty((0, dimension))  # all the pairs already have the least energy
         parts = np.array(list(product(np.arange(12) / 12, repeat=dimension)))
         around = np.array([one for one in product((-1, 0, 1), repeat=dimension) if any(one)])
         rings = [simple + around * size for size in (0.003, 0.01, 0.03)]
@@ -362,7 +383,7 @@ class Material:
             energy *= (1 + self.axial) / (2 * self.axial)
         parts = np.abs(self._helix(wave)) ** 2
         along = parts[:, 2] / np.maximum(parts.sum(axis=1), 1e-300)
-        values = self.anisotropies
+        values = self._constants.sum(axis=1)
         cost = np.where(values > 0, values * (1 - along), -values * along).mean()
         return bool(energy - 1.5 * best > 8 / np.pi**2 * cost)
 
@@ -534,14 +555,20 @@ class Material:
             ]
         else:
             exchange = [value * factor for value in cast("Sequence[float]", self.exchange)]
+        anisotropy: Anisotropy
         if isinstance(self.anisotropy, Mapping):
-            anisotropy: float | Mapping[str, float] = {
-                kind: value * factor for kind, value in self.anisotropy.items()
-            }
+            anisotropy = {kind: _times(value, factor) for kind, value in self.anisotropy.items()}
         else:
-            anisotropy = self.anisotropy * factor
+            anisotropy = _times(self.anisotropy, factor)
         dmi = tuple(value * factor for value in self.dmi)
         return replace(self, exchange=exchange, anisotropy=anisotropy, dmi=dmi)
+
+
+def _times(value: float | Sequence[float], factor: float) -> float | tuple[float, ...]:
+    """Multiply one number, or each one of several."""
+    if isinstance(value, Sequence):
+        return tuple(one * factor for one in value)
+    return value * factor
 
 
 def film(material: Material, cells: int) -> Material:
@@ -689,3 +716,101 @@ def yttrium_iron_garnet() -> Material:
         ("a", "a", side * 3**0.5 / 4): -0.92e-21 * joule,
     }
     return Material("yttrium iron garnet", garnet(side), exchange, 5.0, mass=147.59, atoms=4)
+
+
+def neodymium_iron_boron() -> Material:
+    """Return Nd2Fe14B, the strongest permanent magnet, with constants of first principles.
+
+    The exchange has the pairs of iron, and of iron and neodymium, up to 3.52 angstrom. I read
+    it from the figure of the paper, which counts each pair twice. The anisotropy of neodymium
+    comes from its crystal field, and the moments include the small one of its outer electrons.
+
+    The critical temperature of these constants is 878 K, and the measured one is 585 K. For the
+    properties at a real temperature, use ``permanent_magnet(material, temperatures, curie=585,
+    metal=["Fe"])``.
+
+    Y. Toga, M. Matsumoto, S. Miyashita, H. Akai, S. Doi, T. Miyake and A. Sakuma, *Physical
+    Review B* **94**, 174433 (2016).
+    """
+    side, height = 8.80, 12.19
+    # One place of each kind, its moment and its anisotropy in meV.
+    crystal_field = _crystal_field(4.5, (295.3, -29.5, -22.8), (-7 / 1089, -136 / 467181,
+                                                                -1615 / 42513471))  # fmt: skip
+    sites: dict[str, tuple[tuple[float, float, float], float, float | tuple[float, ...]]] = {
+        "Nd f": ((0.266, 0.266, 0), 2.86, crystal_field),
+        "Nd g": ((0.139, -0.139, 0), 2.871, crystal_field),
+        "Fe k1": ((0.224, 0.568, 0.128), 2.063, 0.55),
+        "Fe k2": ((0.039, 0.359, 0.176), 2.206, 0.38),
+        "Fe j1": ((0.097, 0.097, 0.205), 2.298, 1.07),
+        "Fe j2": ((0.318, 0.318, 0.247), 2.629, 0.58),
+        "Fe e": ((0.5, 0.5, 0.113), 1.874, -0.03),
+        "Fe c": ((0, 0.5, 0), 2.531, -2.14),
+    }
+    exchange = {
+        ("Fe c", "Fe k1", 2.585): 40.17,
+        ("Fe c", "Fe k2", 2.502): 40.76,
+        ("Fe e", "Fe e", 2.755): 30.76,
+        ("Fe e", "Fe j1", 2.526): 16.24,
+        ("Fe e", "Fe j2", 2.793): 21.28,
+        ("Fe e", "Fe k1", 2.508): 44.68,
+        ("Fe j1", "Fe j1", 2.415): 19.66,
+        ("Fe j1", "Fe j2", 2.633): 33.62,
+        ("Fe j1", "Fe j2", 2.798): 27.61,
+        ("Fe j1", "Fe k1", 2.587): 16.49,
+        ("Fe j1", "Fe k2", 2.388): 41.92,
+        ("Fe j2", "Fe k1", 2.702): 28.50,
+        ("Fe j2", "Fe k1", 2.762): 24.58,
+        ("Fe j2", "Fe k2", 2.629): 34.11,
+        ("Fe j2", "Fe k2", 2.663): 30.99,
+        ("Fe k1", "Fe k1", 2.589): 42.67,
+        ("Fe k1", "Fe k1", 3.121): 25.03,
+        ("Fe k1", "Fe k2", 2.472): 33.19,
+        ("Fe k1", "Fe k2", 2.512): 20.33,
+        ("Fe k1", "Fe k2", 2.525): 26.46,
+        ("Fe k2", "Fe k2", 2.563): 18.75,
+        ("Fe k2", "Fe k2", 2.575): 25.08,
+        ("Fe c", "Nd f", 3.118): 5.67,
+        ("Fe c", "Nd g", 3.404): 3.06,
+        ("Fe e", "Nd f", 3.222): 1.60,
+        ("Fe j1", "Nd f", 3.267): 7.11,
+        ("Fe j1", "Nd g", 3.271): 5.22,
+        ("Fe j2", "Nd f", 3.080): 4.21,
+        ("Fe j2", "Nd g", 3.130): 2.86,
+        ("Fe k1", "Nd f", 3.104): 3.04,
+        ("Fe k1", "Nd g", 3.106): 1.97,
+        ("Fe k2", "Nd f", 3.044): 6.35,
+        ("Fe k2", "Nd g", 3.287): 4.02,
+    }
+    positions, kinds = [], []
+    for kind, ((x, y, z), _, _) in sites.items():
+        # The symmetry of the crystal, P4_2/mnm.
+        half = [(x, y, z), (-x, -y, z), (y, x, -z), (-y, -x, -z)]
+        half += [(0.5 - y, 0.5 + x, 0.5 + z), (0.5 + y, 0.5 - x, 0.5 + z)]
+        half += [(0.5 - x, 0.5 + y, 0.5 - z), (0.5 + x, 0.5 - y, 0.5 - z)]
+        every = np.concatenate([half, -np.array(half)])
+        inside = np.unique(np.round(every * 1000).astype(int) % 1000, axis=0) / 1000
+        kinds += [kind] * len(inside)
+        positions += inside.tolist()
+    vectors = ((side, 0.0, 0.0), (0.0, side, 0.0), (0.0, 0.0, height))
+    return Material(
+        "neodymium iron boron", Crystal(vectors, tuple(map(tuple, positions)), tuple(kinds)),
+        exchange, {kind: site[1] for kind, site in sites.items()},
+        {kind: site[2] for kind, site in sites.items()},
+    )  # fmt: skip
+
+
+def _crystal_field(
+    spin: float, field: Sequence[float], factors: Sequence[float]
+) -> tuple[float, float, float]:
+    """Constants in meV of an ion with a large moment, from its crystal field in kelvin.
+
+    The operators of Stevens have a vector with the length of the spin instead of a quantum one.
+    """
+    square = spin**2
+    second, fourth, sixth = (a * b * BOLTZMANN for a, b in zip(field, factors, strict=True))
+    # The powers 2, 4 and 6 of the cosine of the angle.
+    two = 3 * square * second + (25 - 30 * square) * square * fourth
+    two += (105 * square**2 - 525 * square + 294) * square * sixth
+    four = 35 * square**2 * fourth + (735 - 315 * square) * square**2 * sixth
+    six = 231 * square**3 * sixth
+    return -(two + 2 * four + 3 * six), four + 3 * six, -six

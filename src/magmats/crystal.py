@@ -202,19 +202,30 @@ def bonds_by_vectors(
 def bonds_by_kinds(
     crystal: Crystal, exchange: Mapping[tuple[str, str, float], float]
 ) -> list[Bond]:
-    """Bonds between two kinds of atoms at some distances, from both ends."""
+    """Bonds between two kinds of atoms at some distances, from both ends.
+
+    Each pair of atoms takes the closest distance.
+    """
     reach = max(distance for _, _, distance in exchange) * (1 + _CLOSE)
-    pairs = crystal._bonds(reach)
-    found: list[Bond] = []
-    for (one, other, distance), value in exchange.items():
-        before = len(found)
-        for start, (cells, ends, steps) in enumerate(pairs):
-            near = np.abs(np.linalg.norm(steps, axis=1) / distance - 1) < _CLOSE
-            for k in np.flatnonzero(near):
-                if {crystal.kinds[start], crystal.kinds[ends[k]]} == {one, other}:
-                    found.append(_bond(start, ends[k], cells[k], value))
-        if len(found) == before:
-            raise ValueError(f"no atoms {one!r} and {other!r} at {distance!r}")
+    groups: dict[frozenset[str], list[tuple[str, str, float]]] = {}
+    for key in exchange:
+        group = groups.setdefault(frozenset(key[:2]), [])
+        if any(key[2] == other[2] for other in group):
+            raise ValueError(f"the exchange of {key!r} is twice")
+        group.append(key)
+    found, used = [], set()
+    for start, (cells, ends, steps) in enumerate(crystal._bonds(reach)):
+        lengths = np.linalg.norm(steps, axis=1)
+        for kinds, group in groups.items():
+            chosen = [{crystal.kinds[start], crystal.kinds[end]} == kinds for end in ends]
+            for k in np.flatnonzero(chosen):
+                key = min(group, key=lambda one, length=lengths[k]: abs(length / one[2] - 1))  # type: ignore[misc]
+                if abs(lengths[k] / key[2] - 1) < _CLOSE:
+                    found.append(_bond(start, ends[k], cells[k], exchange[key]))
+                    used.add(key)
+    for key in exchange:
+        if key not in used:
+            raise ValueError(f"no atoms {key[0]!r} and {key[1]!r} at {key[2]!r}")
     return found
 
 

@@ -123,6 +123,11 @@ def ground_state(
     forces = _forces(material, shape)
     atoms, single = len(forces[0]), forces[-1]
     tensors = single[:, [0, 3, 4, 3, 1, 5, 4, 5, 2]].reshape(-1, 3, 3)
+    # The lowest curvature of the energy of a spin on its own.
+    four, six = single[:, 6:].T
+    squares = np.clip(np.divide(-four, 5 * six, out=np.ones(crystal.atoms), where=six != 0), 0, 1)
+    curves = np.stack([12 * four * w + 30 * six * w**2 for w in (0, squares, 1)])
+    low = np.linalg.eigvalsh(tensors)[:, 0] + curves.min(axis=0) / 2
     random = np.random.default_rng(seed)
     if start is None:
         spins = random.standard_normal((copies, atoms, 3))
@@ -135,7 +140,7 @@ def ground_state(
     seeds = random.integers(2**31, size=copies)
     hot = max(material.mean_field, 1e-300)
     rest = (
-        *forces, np.linalg.eigvalsh(tensors)[:, 0], field * material.moments * MAGNETON / BOLTZMANN,
+        *forces, low, field * material.moments * MAGNETON / BOLTZMANN,
         hot, hot / 1000, material.ising,
     )  # fmt: skip
     _kernels.cool(spins, *rest, steps, seeds, energies)
