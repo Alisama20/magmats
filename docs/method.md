@@ -261,7 +261,7 @@ which is $`25 \, k T`$ for one second [41]. The top of the barrier is a state wh
 E_s = E + \frac{c}{2} (M - M_0)^2 .
 ```
 
-With a stiff spring the least energy is a stable state for each $`M_0`$. I move $`M_0`$ from the start until the spring does not push. There the slope of $`E`$ alone is zero, so it is the top of the barrier, and one state is enough. The change of the barrier with the field comes for free: it is the change of the moment, $`d \Delta E / d B = -\Delta M`$. The activation volume is $`\mu_0 \Delta M / J_s`$. Then I look for the field where the barrier has the right height.
+With a stiff spring the least energy is a stable state for each $`M_0`$. I move $`M_0`$ from the start until the spring does not push. There the slope of $`E`$ alone is zero, so it is the top of the barrier, and one state is enough. If the state jumps over the top, the spring was too soft, and the program makes it stiffer. The change of the barrier with the field comes for free: it is the change of the moment, $`d \Delta E / d B = -\Delta M`$. The activation volume is $`\mu_0 \Delta M / J_s`$. Then I look for the field where the barrier has the right height.
 
 The grains around make a field too. The charges at the bottom of a grain that has turned around push the corner of the one below. A corner sees a quarter of a large plane, so each of these grains makes $`J_s / 8`$, and the four that can touch it make $`J_s / 2`$. If the grains touch, the reversal goes from one to the next, so the corner has all of them: that is `neighbors=0.5`. If a layer that is not magnetic keeps them apart, each grain turns on its own. At the coercive field half of them have turned, and the mean of their fields is zero: that is `neighbors=0`. This field only moves the result.
 

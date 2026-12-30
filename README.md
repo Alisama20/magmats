@@ -352,7 +352,7 @@ The saturation of Nd₂Fe₁₄B is within 2 % from 39 to 559 K. The measurement
 |---|---|---|
 | Coercive field without heat | 5.24 T | 5.29 T |
 | Coercive field with heat, at 27 °C | 3.84 T | 3.94 T |
-| Side of the nucleus | 4.38 nm | 4.38 nm |
+| Side of the nucleus | 4.37 nm | 4.38 nm |
 
 | Coercive field of real magnets at 20 °C | `magmats` | Measured |
 |---|---|---|

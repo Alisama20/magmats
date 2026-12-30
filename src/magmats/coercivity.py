@@ -139,7 +139,7 @@ def coercive_field(
         their fields cancel. It is one half if the reversal goes from grain to grain, because the
         ones above the corner have already turned.
     angle
-        Angle in degrees between the field and the easy axis.
+        Angle in degrees between the field and the easy axis, up to 45.
     seconds
         Time that the magnet has to resist.
 
@@ -154,8 +154,8 @@ def coercive_field(
             raise ValueError(f"the {name} has to be positive")
     if not skin >= 0 or not neighbors >= 0 or not np.isfinite(skin + neighbors):
         raise ValueError("the skin and the neighbors cannot be negative")
-    if not 0 <= angle < 90:
-        raise ValueError("the angle has to be between 0 and 90 degrees")
+    if not 0 <= angle <= 45:
+        raise ValueError("the angle has to be between 0 and 45 degrees")
     if _ATTEMPTS * seconds <= np.e:
         raise ValueError("the time is too short")
     cores = _phases(magnet)
@@ -284,7 +284,7 @@ class _Corner:
         self.waves = 2 * before.stiffness / side**2 * bend + 2 * self.scale
 
     def rest(self, field: float) -> Array:
-        """Direction of the inside of a large grain in an opposite field."""
+        """Direction of the inside of a large grain in an opposite field, or NaN if it turns."""
         theta = np.linspace(0, np.pi / 2, 9001)
         square = np.sin(theta) ** 2
         first, second, third = self.core.anisotropy
@@ -292,7 +292,7 @@ class _Corner:
         energy = square * (first + square * (second + square * third))
         energy -= self.core.saturation * field / _VACUUM * up
         falls = np.flatnonzero(np.diff(energy) > 0)
-        best = theta[falls[0]] if len(falls) else np.pi / 2
+        best = theta[falls[0]] if len(falls) else np.nan
         return np.array([np.sin(best), 0.0, np.cos(best)])
 
     def own_field(self, spins: Array) -> Array:
@@ -383,92 +383,111 @@ class _Corner:
         """Whether the inside of the grain has already turned around."""
         return bool(spins[(self.deep,) * 3][2] < 0)
 
-    def start(self, field: float = 0.0) -> Array:
-        """Give the spins without a reversal."""
-        return np.broadcast_to(self.rest(field), (*self.saturation.shape, 3)).copy()
+    def start(self) -> Array:
+        """Give the spins without a field."""
+        return np.broadcast_to([0.0, 0.0, 1.0], (*self.saturation.shape, 3)).copy()
 
     def static(self, precision: float) -> float:
         """Find the largest field that the grain resists without heat."""
         spins = self.start()
         field, step = 0.0, self.top / 5
         while step > precision * max(field, 0.05 * self.top):
-            new = self.relax(spins, field + step)[0]
-            if self.turned(new):
+            stable = np.isfinite(self.rest(field + step)[0])
+            new = self.relax(spins, field + step)[0] if stable else spins
+            if not stable or self.turned(new):
                 step /= 2
             else:
                 field, spins = field + step, new
         return float(field + step / 2)
 
     def saddle(
-        self, field: float, spins: Array, step: float = 0.0, ends: float = np.inf
-    ) -> tuple[Array, float, float]:
-        """Follow the energy up from some spins to a nucleus where the spring does not push.
+        self, field: float, spins: Array, stride: float = 1.0, ends: float = np.inf
+    ) -> tuple[Array, float]:
+        """Move the spring from some spins to a nucleus where it does not push.
 
-        It gives the nucleus, its energy and the last step of the spring. The energy is infinite
-        if it is above ``ends``.
+        It gives the nucleus and its energy, which is infinite if it is above ``ends``. ``stride``
+        changes the first step of the spring.
         """
+        unit, small = 0.2 * self.top, 2e-3 * self.top
+        usual = self.spring
+        step = stride * unit / usual
         hold = self.held(spins)
-        first = step or 0.2 * self.top / self.spring
-        step = first
-        left: tuple[float, float] | None = None
-        right: tuple[float, float] | None = None
-        for _ in range(100):
-            hold += step
-            spins, energy, push = self.relax(spins, field, hold, 4e-3)
-            now = self.held(spins)
-            if push < 0:
-                right = (now, push)
-                if left is not None:
-                    break
-                step = -first  # it started above the nucleus
-                continue
-            if left is not None and abs(push - left[1]) < 0.05 * self.top:
-                step *= 1.3
-            left = (now, push)
-            if right is not None:
-                break
-            step = abs(step)
-            if energy > ends:
-                return spins, np.inf, step
-        if left is None or right is None:
-            return spins, np.inf, step
-        for _ in range(12):
-            guess = left[0] + (right[0] - left[0]) * left[1] / (left[1] - right[1])
-            spins, energy, push = self.relax(spins, field, guess)
-            if abs(push) < 3e-4 * self.top:
-                break
-            if push > 0:
-                left = (self.held(spins), push)
+        # Before the nucleus: hold, push, spins and energy. After it: hold and push.
+        below: tuple[float, float, Array, float] | None = None
+        above: tuple[float, float] | None = None
+        for turn in range(200):
+            if below is None:
+                trial = hold + step if above is None else above[0] - step
+            elif above is None:
+                trial = below[0] + step
             else:
-                right = (self.held(spins), push)
-        return spins, energy, abs(step)
+                part = max(below[1] / (below[1] - above[1]), 0.1) if turn % 3 else 0.5
+                trial = below[0] + part * (above[0] - below[0])
+            start = spins if below is None else below[2]
+            both = below is not None and above is not None
+            new, energy, push = self.relax(start, field, trial, 5e-4 if both else 4e-3)
+            if both and abs(push) < small:
+                return new, energy
+            if push > 0:
+                if above is None and energy > ends:
+                    break
+                if below is not None and abs(push - below[1]) < unit / 4:
+                    step *= 1.3
+                below = (trial, push, new, energy)
+            else:
+                above, spins = (trial, push), new
+            if below is None or above is None:
+                continue
+            gap = (above[0] - below[0]) * self.spring / unit
+            if below[1] < small:
+                return below[2], below[3]
+            if gap < 0.1 and below[1] - above[1] > unit / 4:
+                # The nucleus jumps over the top, so the spring is too soft.
+                if self.spring > 20 * usual:
+                    # With any spring there are two states here, and it only goes down from now on.
+                    self.spring = usual
+                    return below[2], below[3]
+                self.spring *= 3
+                step = unit / self.spring
+                below = (self.held(below[2]) + below[1] / self.spring, *below[1:])
+                above = None
+            elif gap < 1e-3:
+                return below[2], below[3]
+        return spins, np.inf
 
     def barrier(self, field: float, most: float) -> tuple[float, float]:
         """Energy that the grain needs to turn around, and its slope with the field.
 
         The energy is infinite if it is above ``most``.
         """
-        low, rest, _ = self.relax(self.start(), field)
-        first = self.moment(low)
+        if not np.isfinite(self.rest(field)[0]):
+            return 0.0, 0.0
+        spins, rest, _ = self.relax(self.start(), field)
+        if self.turned(spins):
+            return 0.0, 0.0
+        first = self.moment(spins)
         if self.nucleus is not None:
-            spins, energy, _ = self.saddle(field, self.nucleus, step=0.02 * self.top / self.spring)
+            nucleus, energy = self.saddle(field, self.nucleus, 0.1)
             if np.isfinite(energy) and energy > rest:
-                self.nucleus = spins
-                return energy - rest, self.moment(spins) - first
-        spins, highest, slope = low, 0.0, 0.0
-        for _ in range(4):  # some nuclei stop at a layer and need a second jump
-            spins, energy, step = self.saddle(field, spins, ends=rest + most)
+                self.nucleus = nucleus
+                return energy - rest, self.moment(nucleus) - first
+        highest, slope, lowest, stride = 0.0, 0.0, rest, 1.0
+        for _ in range(8):  # some nuclei stop at a layer and need a second jump
+            nucleus, energy = self.saddle(field, spins, stride, lowest + most)
             if not np.isfinite(energy):
                 return np.inf, 0.0
-            if energy - rest > highest:
-                highest, slope = energy - rest, self.moment(spins) - first
-                self.nucleus = spins
-            after = self.relax(spins, field, self.held(spins) + 3 * step)[0]
-            after, energy, _ = self.relax(after, field)
+            if energy - lowest > highest:
+                highest, slope = energy - lowest, self.moment(nucleus) - first
+                self.nucleus = nucleus
+            hold = self.held(nucleus) + 0.6 * stride * self.top / self.spring
+            after, energy, _ = self.relax(self.relax(nucleus, field, hold)[0], field)
             if self.turned(after):
-                break
-            spins, rest = after, min(rest, energy)
-        return highest, slope
+                return highest, slope
+            if self.held(after) <= self.held(nucleus):
+                stride *= 3  # it came back, so that was not the top
+            else:
+                spins, lowest = after, min(lowest, energy)
+        return np.inf, 0.0
 
 
 def _across(vectors: Array, spins: Array) -> Array:
@@ -477,16 +496,18 @@ def _across(vectors: Array, spins: Array) -> Array:
 
 
 def _resist(corner: _Corner, heat: float) -> tuple[float, float, float]:
-    """Field that a grain resists with and without heat, and the volume of its nucleus in nm³.
+    """Field that a grain resists with and without heat, and its activation volume in nm³.
 
     ``heat`` is the energy that the grain finds, in 1e-21 J.
     """
     cold = corner.static(0.03)
     low, high = 0.0, cold
     field = 0.85 * cold
-    slope = 0.0
-    for _ in range(20):
+    volume = 0.0
+    while high - low > 2e-3 * cold:
         energy, slope = corner.barrier(field, 3 * heat)
+        if slope > 0:
+            volume = slope * _VACUUM / corner.core.saturation
         if abs(energy - heat) < 0.01 * heat:
             break
         if energy > heat:
@@ -500,7 +521,7 @@ def _resist(corner: _Corner, heat: float) -> tuple[float, float, float]:
             better = cold - (cold - field) * (heat / energy) ** (1 / power)
             guess = better if low < better < high else guess
         field = guess
-    return field, cold, slope * _VACUUM / corner.core.saturation
+    return field, cold, volume
 
 
 @lru_cache(maxsize=4)

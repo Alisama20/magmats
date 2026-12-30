@@ -108,6 +108,43 @@ def test_barrier_falls_with_the_moment_of_the_nucleus():
     assert (energies[2] - energies[0]) / 0.2 == pytest.approx(-slopes[1], rel=0.03)
 
 
+def test_the_spring_does_not_change_the_barrier():
+    material = _Phase(1.61, 7.7, np.array([4.0, 0.9, 0.0]))
+    found = []
+    for factor in (1, 0.1):
+        corner = _corner(5000.0, [(0.0, material)], 10.0)
+        corner.spring *= factor
+        before = corner.spring
+        found.append(corner.barrier(2.9, 1e9))
+    assert corner.spring > before  # this one was too soft, and it changed by itself
+    np.testing.assert_allclose(found[1], found[0], rtol=0.03)
+
+
+def test_barrier_of_a_soft_grain_with_any_spring():
+    material = _Phase(1.5, 10.0, np.array([0.5, 0.0, 0.0]))
+    found = []
+    for factor in (1, 10):
+        corner = _Corner(60.0, 12, 5.0, [(0.0, material)], 10.0)
+        corner.spring *= factor
+        found.append(corner.barrier(0.349, 1e9))
+    np.testing.assert_allclose(found[1], found[0], rtol=0.02)
+
+
+def test_barrier_with_two_states_for_the_same_moment():
+    material = _Phase(1.61, 7.7, np.array([4.0, 0.9, 0.0]))
+    corner = _corner(5000.0, [(0.0, material)], 45.0)
+    usual = corner.spring
+    energies = []
+    for field in (3.2, 3.767):
+        corner.nucleus = None
+        energies.append(corner.barrier(field, 1e9)[0])
+    assert corner.spring == usual
+    assert np.all(np.diff(energies) < 0)
+    assert energies[-1] > 0
+    assert corner.barrier(4.0, 1e9) == (0, 0)  # here the whole crystal turns
+    assert corner.static(0.01) < 4.0
+
+
 def test_the_box_does_not_change_the_result(monkeypatch):
     magnet = HardMagnet([300], [1.61], [4.3], [7.7])
     whole = coercive_field(magnet, size=30)
@@ -184,7 +221,7 @@ def test_wrong_constants(values, message):
         ({"seconds": 1e-12}, "too short"),
         ({"skin": -1}, "skin"),
         ({"neighbors": -1}, "neighbors"),
-        ({"angle": 90}, "angle"),
+        ({"angle": 50}, "angle"),
         ({"size": 10, "skin": 5}, "do not fit"),
         ({"skin": 100}, "too thick"),
         ({"shell": (HardMagnet([300], [1.61], [4.3], [7.7]), 0)}, "thickness"),
