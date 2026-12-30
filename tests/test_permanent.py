@@ -9,6 +9,7 @@ from magmats import (
     Bond,
     Crystal,
     Material,
+    _kernels,
     cubic,
     curie_temperature,
     ground_state,
@@ -18,6 +19,7 @@ from magmats import (
     quantum_exchange,
     quantum_temperatures,
     simulate,
+    square,
 )
 
 NEODYMIUM = (-136.06, 267.39, -143.17)
@@ -80,7 +82,6 @@ def _pair():
 
 def test_exact_torque_of_two_atoms():
     """The free energy of a held moment, against an integral with random directions."""
-    from magmats._kernels import hold
     from magmats.simulate import _forces
 
     material = _pair()
@@ -109,7 +110,7 @@ def test_exact_torque_of_two_atoms():
     copies = 8
     order = np.repeat(axis, copies, axis=0)
     series = np.empty((copies, 40_000, 2))
-    hold(
+    _kernels.hold(
         np.repeat(axis[:, None], 2, axis=1).repeat(copies, axis=0).copy(),
         *_forces(material, (1, 1, 1)), material.moments, order,
         np.full(copies, 1 / (beta * BOLTZMANN)), 2000, 40_000,
@@ -210,3 +211,27 @@ def test_cone_has_no_anisotropy_field():
     found = permanent_magnet(material, 1.0, size=4, steps=200, seed=1)
     assert found.easy_angle[0] == pytest.approx(np.degrees(np.arcsin(3**-0.5)), abs=1)
     assert np.isnan(found.anisotropy_field[0])
+
+
+def test_same_result_without_the_compiler(monkeypatch):
+    """The compiled code is the same as the one of Python."""
+    material = Material("model", cubic(3), [10.0], 2.0, (0.5, -0.3, 0.2))
+    options = {"size": 3, "steps": 20, "warm": 5, "copies": 1, "angles": 3, "seed": 1}
+    compiled = permanent_magnet(material, [5, 80], **options)
+    for name, function in list(vars(_kernels).items()):
+        if hasattr(function, "py_func"):
+            monkeypatch.setattr(_kernels, name, function.py_func)
+    found = permanent_magnet(material, [5, 80], **options)
+    np.testing.assert_allclose(found.moments, compiled.moments, rtol=0.05)
+    np.testing.assert_allclose(found.torques[0], compiled.torques[0], atol=0.05)
+
+
+def test_a_layer_has_no_volume():
+    """The constants for each atom are known, but not for each volume."""
+    layer = Material("layer", square(3), [10.0], 2.0, 0.5)
+    found = permanent_magnet(layer, 1.0, size=8, steps=100, seed=1)
+    assert found.constants[0, 0] == pytest.approx(0.5, abs=0.01)
+    with pytest.raises(ValueError, match="no volume"):
+        _ = found.anisotropy
+    with pytest.raises(ValueError, match="without an easy axis"):
+        quantum_exchange(Material("layer", square(3), [10.0], 2.0), 10, 100)
