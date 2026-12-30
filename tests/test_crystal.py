@@ -202,3 +202,14 @@ def test_entropy_unit():
 def test_errors(wrong, message):
     with pytest.raises(ValueError, match=message):
         wrong()
+
+
+def test_close_distances_have_their_own_exchange():
+    """Two distances of the same kinds can differ less than the tolerance."""
+    crystal = Crystal(((4.0, 0, 0), (0, 4.04, 0), (0, 0, 9)), kinds=("Fe",))
+    exchange = {("Fe", "Fe", 4.0): 10.0, ("Fe", "Fe", 4.04): 1.0}
+    material = Material("model", crystal, exchange)
+    assert sorted(bond.exchange for bond in material.bonds) == [1.0, 10.0]
+    assert material.mean_field == pytest.approx(2 * (10 + 1) / (3 * BOLTZMANN))
+    with pytest.raises(ValueError, match="is twice"):
+        Material("model", crystal, {("Fe", "Co", 4.0): 1.0, ("Co", "Fe", 4.0): 2.0})

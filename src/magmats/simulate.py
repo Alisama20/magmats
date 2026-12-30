@@ -265,8 +265,11 @@ def _forces(
     """All that acts between the spins of a block, in kelvin, as the compiled code needs it."""
     neighbours, planar, axial, twist = material.table(shape)
     atoms = material.crystal.atoms
-    single = np.zeros((atoms, 6))
-    single[:, 2] = material.anisotropies / BOLTZMANN
+    single = np.zeros((atoms, 8))
+    # The square of the sine is one less the square of the component z.
+    first, second, third = material._constants.T / BOLTZMANN
+    single[:, 2] = first + 2 * second + 3 * third
+    single[:, 6], single[:, 7] = -second - 3 * third, third
     if not material.dipoles:
         return neighbours, planar, axial, twist, np.zeros((atoms, 0, 0, 6, 0)), single
     frame, places = np.array(material.crystal.vectors), material.crystal.places
@@ -281,7 +284,7 @@ def _forces(
     parts = np.stack([tensors[..., a, b] for a, b in _COMPONENTS], axis=2)
     for atom in range(atoms):
         # The force of a dipole on itself, through its copies, is an energy of only one spin.
-        single[atom] += parts[atom, 0, :, atom] / 2
+        single[atom, :6] += parts[atom, 0, :, atom] / 2
         parts[atom, 0, :, atom] = 0
     high, wide, deep = (1,) * (3 - len(shape)) + shape
     table = parts.reshape(atoms, high, wide, deep, 6, atoms)

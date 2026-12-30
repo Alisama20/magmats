@@ -1,6 +1,6 @@
 """Magnetic materials: from exchange constants to Curie temperature, magnetization and cooling."""
 
-from .analysis import Cooling, Curie, calibrate, cooling, curie_temperature
+from .analysis import Cooling, Curie, calibrate, cooling, curie_temperature, quantum_exchange
 from .crystal import (
     Bond,
     Crystal,
@@ -25,15 +25,17 @@ from .material import (
     film,
     gadolinium,
     iron,
+    neodymium_iron_boron,
     nickel,
     palladium_iron_iridium,
     yttrium_iron_garnet,
 )
+from .permanent import PermanentMagnet, permanent_magnet
 from .quantum import magnons, quantum_temperatures
 from .simulate import Simulation, simulate
 from .textures import GroundState, ground_state, topological_charge
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "BOLTZMANN",
@@ -45,6 +47,7 @@ __all__ = [
     "GroundState",
     "Material",
     "Order",
+    "PermanentMagnet",
     "Simulation",
     "bcc",
     "calibrate",
@@ -63,8 +66,11 @@ __all__ = [
     "honeycomb",
     "iron",
     "magnons",
+    "neodymium_iron_boron",
     "nickel",
     "palladium_iron_iridium",
+    "permanent_magnet",
+    "quantum_exchange",
     "quantum_temperatures",
     "read_tb2j",
     "simulate",

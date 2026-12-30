@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.integrate import quad
 from scipy.interpolate import PchipInterpolator
+from scipy.optimize import brentq
 
+from .crystal import Crystal
 from .material import BOLTZMANN, MAGNETON, Material
-from .quantum import _longer, _quantum_shift, _spins
+from .quantum import LITTLE, _longer, _Order, _quantum_shift, _spins
 from .simulate import _shape, simulate
 
 Array = NDArray[np.float64]
@@ -182,6 +184,115 @@ def calibrate(material: Material, curie: float, **options: int) -> Material:
     if not curie > 0:
         raise ValueError("the Curie temperature has to be positive")
     return material.scaled(curie / curie_temperature(material, **options).temperature)
+
+
+def quantum_exchange(
+    material: Material,
+    temperatures: ArrayLike,
+    curie: float,
+    *,
+    metal: Sequence[str] | None = None,
+    spin: float | Mapping[str, float] | None = None,
+    **options: int | None,
+) -> list[Material]:
+    r"""Change the exchange at each temperature so classical spins have the order of a real magnet.
+
+    A simulation of a hot metal has too much disorder: the magnetization of a real one is flat
+    when it is cold, because its spin waves have quantum energies. Here the exchange is larger
+    when the material is colder, and then a classical simulation at the real temperature has the
+    order of the quantum waves. The only measurement is the critical temperature.
+
+    Parameters
+    ----------
+    material
+        A ferromagnet or a ferrimagnet.
+    temperatures
+        Real temperatures in kelvin, below the critical one.
+    curie
+        Measured critical temperature in kelvin.
+    metal
+        Kinds of atoms whose exchange changes, by default all. The first word of a kind is enough:
+        ``["Fe"]`` is also ``"Fe c"``. It is for magnets of a metal and a rare earth. The rare
+        earth has large spins and a weak exchange, so they are already almost classical.
+    spin
+        As in `quantum_temperatures`.
+    options
+        Options of `curie_temperature`, which runs once with the atoms of the metal.
+
+    Returns
+    -------
+    materials
+        One material for each temperature, to simulate at this temperature.
+
+    Examples
+    --------
+    >>> from magmats import cubic
+    >>> metal = Material("model", cubic(3), [20.0], moment=2)
+    >>> (warm,) = quantum_exchange(metal, 300, 600, size=6, steps=400, copies=2, seed=1)
+    >>> bool(warm.exchange[0].exchange > 1.5 * 20)
+    True
+    """
+    kelvin = np.atleast_1d(np.asarray(temperatures, dtype=float))
+    if kelvin.ndim != 1 or not np.all((kelvin > 0) & (kelvin < curie)):
+        raise ValueError("the temperatures have to be between zero and the critical one")
+    if material.order.name not in ("ferromagnet", "ferrimagnet"):
+        raise ValueError("the material has to be a ferromagnet or a ferrimagnet")
+    kinds = material.crystal.kinds
+    words = [{kind, kind.split(" ")[0]} for kind in kinds]
+    for name in metal or ():
+        if not any(name in both for both in words):
+            raise ValueError(f"the material has no atoms {name!r}")
+    chosen = [metal is None or bool(both & set(metal)) for both in words]
+    host = _part(material, chosen)
+    if host.crystal.dimension < 3 and not host.easy_axis:
+        raise ValueError("a layer without an easy axis has no order")
+    lengths = _spins(material, spin)[chosen]
+    order = _Order(host, lengths, max(4, round((4000 / host.crystal.atoms) ** (1 / 3))))
+    simulated = curie_temperature(host, **options).temperature  # type: ignore[arg-type]
+    limits = [order.critical(function) for function in (order.classical, order.quantum)]
+    out = []
+    for one in kelvin / curie:
+        target = brentq(lambda m, t=one: order.quantum(t * limits[1], m) - m, LITTLE, 1.0)
+        # The temperature of the classical spins with this order. Almost at zero any one is good.
+        same = 1e-3 * one
+        if order.classical(same * limits[0], target) > target:
+            same = brentq(lambda t, m=target: order.classical(t * limits[0], m) - m, same, 1.0)
+        factor = one * curie / (same * simulated)
+        bonds = [
+            bond._replace(
+                exchange=bond.exchange * factor, dmi=tuple(value * factor for value in bond.dmi)
+            )
+            if chosen[bond.start] and chosen[bond.end]
+            else bond
+            for bond in material.bonds
+        ]
+        out.append(replace(material, exchange=bonds, dmi=()))
+    return out
+
+
+def _part(material: Material, chosen: Sequence[bool]) -> Material:
+    """Return the same material with only some of its atoms."""
+    if all(chosen):
+        return material
+    crystal = material.crystal
+    places = {old: new for new, old in enumerate(np.flatnonzero(chosen).tolist())}
+    kinds = tuple(crystal.kinds[old] for old in places)
+    bonds = [
+        bond._replace(start=places[bond.start], end=places[bond.end])
+        for bond in material.bonds
+        if bond.start in places and bond.end in places
+    ]
+    if not bonds:
+        raise ValueError("there is no exchange between these atoms")
+    inside = Crystal(crystal.vectors, tuple(crystal.positions[old] for old in places), kinds)
+    moment, anisotropy = material.moment, material.anisotropy
+    if isinstance(moment, Mapping):
+        moment = {kind: moment[kind] for kind in kinds}
+    if isinstance(anisotropy, Mapping):
+        anisotropy = {kind: anisotropy[kind] for kind in kinds}
+    return replace(
+        material, crystal=inside, exchange=bonds, moment=moment, anisotropy=anisotropy, dmi=()
+    )
 
 
 @dataclass(frozen=True)
