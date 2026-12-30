@@ -4,6 +4,17 @@ The format is the one of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-30
+
+### Added
+
+- `rare_earth_magnet` gives the saturation, the anisotropy, the anisotropy field and the largest energy product of R₂Fe₁₄B against the temperature, where R is one rare earth or a mixture, such as `{"Nd": 0.9, "Dy": 0.1}`. Each ion has its quantum levels ([#19](https://github.com/Alisama20/magmats/issues/19)).
+- A benchmark of these magnets against measurements, and an example with the dysprosium of the magnet of a motor.
+
+### Changed
+
+- The documentation says that the constants of the iron in `neodymium_iron_boron` are too large, and that the anisotropy of this material in `permanent_magnet` is right partly because two errors cancel.
+
 ## [0.5.0] - 2026-12-30
 
 ### Added

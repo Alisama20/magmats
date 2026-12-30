@@ -213,7 +213,7 @@ def quantum_exchange(
     metal
         Kinds of atoms whose exchange changes, by default all. The first word of a kind is enough:
         ``["Fe"]`` is also ``"Fe c"``. It is for magnets of a metal and a rare earth. The rare
-        earth has large spins and a weak exchange, so they are already almost classical.
+        earth keeps its own heat, and its spins are still classical vectors.
     spin
         As in `quantum_temperatures`.
     options

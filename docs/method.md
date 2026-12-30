@@ -201,7 +201,41 @@ These two equations also have a critical temperature. It is not very good, but t
 
 Other simulations of this magnet correct the temperature with a power of $`T / T_c`$. Gong and others [30] fit one power to the measured magnetization, and Naden [31] writes that each kind of atom can have its own one. Here the correction comes from the spin waves, without a fit.
 
-The scale of the exchange of the metal has no effect on the result. The one between the metal and the rare earth does. The rare earth is still a classical vector. One ion of neodymium with its ten quantum levels, in the same crystal field and the same exchange, gives 3.5 MJ/m³ at 293 K, and the classical one 0.8 MJ/m³.
+The scale of the exchange of the metal has no effect on the result. The one between the metal and the rare earth does. The rare earth is still a classical vector. One ion of neodymium with its ten quantum levels, in the same crystal field and the same exchange, gives 3.5 MJ/m³ at 293 K, and the classical one 0.8 MJ/m³. The next section has these levels.
+
+### The quantum levels of a rare earth
+
+In `Nd2Fe14B` each rare earth is surrounded by iron, and it almost does not feel the other rare earths. `rare_earth_magnet` uses the theory of Yamada and others [32]. The iron has a direction $`\mathbf{n}`$ and an order $`m(T)`$, and each ion has the energy
+
+```math
+H = \sum_{k = 2, 4, 6} \theta_k A_k \langle r^k \rangle O_k^0 - (1 - g) \, X \, m(T) \; \mathbf{n} \cdot \mathbf{J} .
+```
+
+$`O_k^0`$ are the operators of Stevens, and their factors $`\theta_k`$ and the factor $`g`$ come from the rules of Hund. $`X`$ is the field of the iron on the spin of the electrons, $`2 \mu_B H / k`$ in kelvin. The spin of the electrons is $`(g - 1) \mathbf{J}`$ and it is opposite to the iron, so the light rare earths, with $`g < 1`$, have their moment along the iron, and the heavy ones against it. That is why dysprosium makes the magnet weaker.
+
+The energy is a matrix of $`2J + 1`$ rows, with an exact solution. The free energy of the magnet is
+
+```math
+F(\theta) = K_{Fe}(T) \sin^2 \theta - k T \sum_i \ln \mathrm{Tr} \, e^{-H_i(\theta) / k T} ,
+```
+
+and a mixture is only the sum over its ions. $`K_1`$ is the exact second derivative at the axis, and $`K_2`$ and $`K_3`$ are a fit of the other angles. For the anisotropy field I use the way of the measurements. A small field $`B`$ across the axis turns the iron, and also each ion, by a different angle. The moment across is $`\chi B`$, and the anisotropy field is the one where this line gets to the saturation, $`M_s / \chi`$. If all the moments turn together, this is $`2 K_1 / M_s`$. In `Dy2Fe14B` they do not, and that formula gives 27 T at room temperature instead of 16 T. The measured field is 15 T.
+
+These are all the numbers that go in. Yamada and others found the crystal field and the field $`X`$ of dysprosium from measured magnetization curves of these compounds. I do not change any number to agree with the measurements of the README:
+
+| | Value | Source |
+|---|---|---|
+| $`A_k \langle r^k \rangle`$ of neodymium | 295.3, −29.5 and −22.8 K | Yamada et al. [32], as Toga et al. [28] write them |
+| $`\langle r^k \rangle`$ of each ion | | Freeman and Desclaux [33] |
+| $`X`$ of Pr and Nd | 621 K | mean of the constants of [28] |
+| $`X`$ of Gd | 435 K | measured with neutrons [34] |
+| $`X`$ of the heavier ions | 290 K | the one of Dy in [32], as Miura and Sakuma [35] give it |
+| $`K_{Fe}(T)`$ | from 0.8 to 1.1 MJ/m³ | measured in Y₂Fe₁₄B, with the formula in [35] |
+| $`m(T)`$ | $`(1 - 0.6 t^{3/2} - 0.4 t^{5/2})^{1/3}`$, $`t = T / T_c`$ | shape of Kuz'min [36] for these compounds [37] |
+| $`T_c`$ of each compound | 424 to 661 K | measured, in the table of Naden [31] |
+| Moment of the iron | 31.3 Bohr magnetons for each formula | calculation of [28] |
+
+The field $`X`$ is about twice as large for the light rare earths as for the heavy ones, and this is a known fact of these compounds [38]. The critical temperature of a mixture is the mean of the ones of its compounds. The energy of cerium is only the one of the iron, because in this compound it has lost its $`4f`$ electron.
 
 ## Magnetic cooling
 
@@ -268,6 +302,9 @@ The constants of [7], [15] and [28] and the ones of TB2J [11] count each pair tw
 - The slope of the energy and the moment of two different atoms with a fixed direction, against an integral.
 - The three constants of a cold magnet, and the law of Callen and Callen [29] when it is warm.
 - The order with `quantum_exchange` against `quantum_temperatures`.
+- The factors of Stevens and $`g`$ of each rare earth against the rules of Hund, with exact fractions.
+- The anisotropy field against the least energy of the whole magnet in a field, and the three constants against the energy of each angle.
+- A cold ion with a strong exchange against the formula of a state with all its spin along the iron.
 - The quantum change $`w`$ against the exact levels of two spins of length 8, with anisotropy and with $`D`$.
 - Critical temperatures of two models with spins of 1 against series.
 - The sums of the force between dipoles against known patterns [26], against a larger cell and in the three dimensions.
@@ -310,3 +347,10 @@ The constants of [7], [15] and [28] and the ones of TB2J [11] count each pair tw
 29. H. B. Callen and E. Callen, *Journal of Physics and Chemistry of Solids* **27**, 1271 (1966).
 30. Q. Gong, M. Yi, R. F. L. Evans, B.-X. Xu and O. Gutfleisch, *Physical Review B* **99**, 214409 (2019).
 31. A. J. Naden, [doctoral thesis](https://etheses.whiterose.ac.uk/id/eprint/37043/), University of York (2023).
+32. M. Yamada, H. Kato, H. Yamamoto and Y. Nakagawa, *Physical Review B* **38**, 620 (1988).
+33. A. J. Freeman and J. P. Desclaux, *Journal of Magnetism and Magnetic Materials* **12**, 11 (1979).
+34. M. Loewenhaupt, I. Sosnowska, A. Taylor and R. Osborn, *Journal of Applied Physics* **69**, 5593 (1991).
+35. D. Miura and A. Sakuma, [arXiv:1812.03611](https://arxiv.org/abs/1812.03611) (2018).
+36. M. D. Kuz'min, *Physical Review Letters* **94**, 107204 (2005).
+37. J. Boust et al., [arXiv:2206.15093](https://arxiv.org/abs/2206.15093) (2022).
+38. E. Belorizky, M. A. Fremy, J. P. Gavigan, D. Givord and H. S. Li, *Journal of Applied Physics* **61**, 3971 (1987).

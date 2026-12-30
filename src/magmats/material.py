@@ -725,6 +725,10 @@ def neodymium_iron_boron() -> Material:
     it from the figure of the paper, which counts each pair twice. The anisotropy of neodymium
     comes from its crystal field, and the moments include the small one of its outer electrons.
 
+    The anisotropy of the iron is too large. Its constants add to 4.85 meV for each formula, and the
+    calculation that they come from gives 0.62 meV, as V. T. C. Lai and C. E. Patrick explain in
+    arXiv:2603.29476. For this compound `rare_earth_magnet` is better.
+
     The critical temperature of these constants is 878 K, and the measured one is 585 K. For the
     properties at a real temperature, use ``permanent_magnet(material, temperatures, curie=585,
     metal=["Fe"])``.

@@ -12,7 +12,8 @@ Calculations of electrons give the exchange between two atoms. A designer needs 
 
 <img width="860" alt="Magnetization of cobalt, iron, gadolinium and chromium triiodide against temperature. It falls to zero at the measured Curie temperatures" src="docs/images/magnetization.png">
 
-- **Permanent magnets**: anisotropy, saturation and anisotropy field at the temperature of a motor, for neodymium magnets and for your own material.
+- **Magnets of electric motors**: saturation, anisotropy field and energy product of Nd₂Fe₁₄B with dysprosium, terbium, praseodymium or cerium, at any temperature and in milliseconds.
+- **Permanent magnets** of your own material, with a simulation that holds the direction of the magnetization.
 - **Any order**: ferromagnets, antiferromagnets, ferrimagnets and spirals. The program finds the order by itself.
 - **Skyrmions**: Dzyaloshinskii-Moriya exchange, the state with the least energy, and its topological charge.
 - **Quantum critical temperatures**: the first quantum change comes from the simulation, for any crystal and without parameters.
@@ -93,9 +94,32 @@ run.sublattices  # Bohr magnetons for each atom: -3.97 and 3.60
 
 <img width="560" alt="Moments of the two kinds of iron and of the whole crystal of yttrium iron garnet against temperature. They have opposite signs and end at 520 kelvin" src="docs/images/garnet.png">
 
-## Permanent magnets
+## Magnets of electric motors
 
-The magnets of electric motors and wind turbines work at 100 to 200 °C. There they have less magnetization, and much less anisotropy, which is what protects them from an opposite field. This is Nd₂Fe₁₄B, the material of neodymium magnets, at 20, 100 and 200 °C:
+The magnets of electric motors and wind turbines work at 100 to 200 °C. There they have less magnetization, and much less anisotropy, which is what protects them from an opposite field. The usual solution is to change a part of the neodymium for dysprosium, which is scarce and expensive, and which makes the magnet weaker. How much is necessary?
+
+```python
+from magmats import rare_earth_magnet
+
+plain = rare_earth_magnet("Nd", [293, 423])  # 20 and 150 °C
+better = rare_earth_magnet({"Nd": 0.9, "Dy": 0.1}, [293, 423])
+plain.anisotropy_field  # tesla: 7.5 and 5.4
+better.anisotropy_field  # tesla: 8.2 and 5.8
+plain.energy_product  # the largest one, in kJ/m3: 521 and 366
+better.energy_product  # 463 and 333
+```
+
+<img width="860" alt="Two charts. In the first one the anisotropy field of neodymium magnets falls with the temperature, and each 10 percent of dysprosium makes it higher. In the second one, at 150 °C, terbium and dysprosium raise the field and lower the energy product, and cerium lowers both" src="docs/images/rare_earth.png">
+
+*Left: the lines are the calculation and the circles are measured crystals without dysprosium [34, 35]. Right: each point changes 5 % more of the neodymium.*
+
+At 150 °C, 10 % of dysprosium gives 8 % more field and takes 9 % of the energy product. Terbium costs the same energy and protects almost twice as much. Cerium is cheap, and it takes both.
+
+Each ion has its quantum levels in the crystal field and in the field of the iron. The constants are from papers. The ones of the crystal field come from the magnetization curves of these compounds [32], and all the compounds and mixtures share them. I do not change any constant to agree with the table. `rare_earth_magnet` knows Y, La, Ce, Pr, Nd, Gd, Tb, Dy, Ho, Er, Tm, Yb and Lu. The [table](#accuracy) has the measurements. A real magnet has defects, and its coercive field is several times smaller than the anisotropy field.
+
+## Permanent magnets of your own
+
+For another crystal, give the anisotropy of each kind of atom, with one, two or three constants, such as `anisotropy={"Fe": 0.5, "Nd": (-136, 267, -143)}`. `permanent_magnet` simulates the spins with a fixed direction of the magnetization:
 
 ```python
 from magmats import neodymium_iron_boron, permanent_magnet
@@ -104,15 +128,11 @@ magnet = neodymium_iron_boron()
 found = permanent_magnet(magnet, [293, 373, 473], size=4, curie=585, metal=["Fe"], seed=1)
 found.saturation  # tesla: 1.53, 1.38 and 1.13
 found.anisotropy[:, 0]  # K1 in MJ/m3: 3.3, 2.7 and 1.5
-found.anisotropy_field  # tesla: 5.4, 4.9 and 3.4
-found.energy_product  # the largest one, in kJ/m3: 468, 378 and 254
 ```
 
 <img width="860" alt="Two charts of Nd2Fe14B against temperature. The saturation falls from 1.8 to 0.8 tesla, and the lines are close to the measurements. The first constant of the anisotropy is negative below 145 kelvin, has a maximum at 230 kelvin and falls to zero at the critical temperature" src="docs/images/permanent.png">
 
-The constants come from first principles, and the only measurement is the critical temperature, 585 K. Below 135 K the magnetization of the real material leans from its axis, and here it does it below 150 K. `curie` and `metal` give the iron the order of its quantum spin waves at each temperature. Without them it is a simulation of classical spins, for magnets with an unknown critical temperature.
-
-For your own magnet, give the anisotropy of each kind of atom, with one, two or three constants: `anisotropy={"Fe": 0.5, "Nd": (-136, 267, -143)}`. A real magnet has defects, and its coercive field is several times smaller than the anisotropy field.
+`curie` and `metal` give the iron the order of its quantum spin waves at each temperature, from the measured critical temperature. Without them it is a simulation of classical spins, for magnets with an unknown critical temperature. Here the spin of neodymium is a classical vector, so for Nd₂Fe₁₄B the function of the last section is better.
 
 ## Magnetic cooling
 
@@ -263,7 +283,26 @@ These rows do not use `curie`, so their temperatures are the ones of classical s
 | 473 K | 1.13 | 1.19 | 1.53(6) | 1.15 | -0.1(1) | 0.2 |
 | 523 K | 0.96 | 0.99 | 0.84(6) | 0.72 | 0.2(1) | 0.1 |
 
-The saturation is about 5 % low, and a third of this is from the calculated moments. Between 20 and 100 °C it falls 0.125 % for each kelvin, and the measured one 0.119 %. K₁ is about 15 % low at 20 °C and 6 % high at 100 °C. It is worse when it is colder: the maximum is a quarter too low, and the magnetization leans from the axis below 150 K instead of 135 K. At 200 °C K₁ is a third too high. Two errors also cancel in part. At 20 °C the iron makes 2.2 MJ/m³ of K₁ here, and in Y₂Fe₁₄B, which only has the iron, the measured value is about 1 MJ/m³ [29]. The neodymium makes 1.2 MJ/m³, and it is too little because its spin is a classical vector ([#19](https://github.com/Alisama20/magmats/issues/19)). The measured numbers are from the figures of two papers, and I interpolate between their points. These rows are from [`permanent.py`](benchmarks/permanent.py).
+The saturation is about 5 % low, and a third of this is from the calculated moments. Between 20 and 100 °C it falls 0.125 % for each kelvin, and the measured one 0.119 %. K₁ is about 15 % low at 20 °C and 6 % high at 100 °C. It is worse when it is colder: the maximum is a quarter too low, and the magnetization leans from the axis below 150 K instead of 135 K. At 200 °C K₁ is a third too high. Two errors also cancel in part. The six constants of the iron, which this simulation shares with many others, add to 4.85 meV for each formula, and the calculation that they come from gives 0.62 meV [31]. At 20 °C they make 2.2 MJ/m³ of K₁, and in Y₂Fe₁₄B, which only has the iron, the measured value is about 1 MJ/m³ [29]. The neodymium makes 1.2 MJ/m³, and it is too little because its spin is a classical vector. The measured numbers are from the figures of two papers, and I interpolate between their points. These rows are from [`permanent.py`](benchmarks/permanent.py).
+
+| Compound at 22 °C | Saturation (T) | Measured | Anisotropy field (T) | Measured |
+|---|---|---|---|---|
+| Nd₂Fe₁₄B | 1.61 | 1.61 [34] | 7.5 | 7.3 [34], 8.1 [35] |
+| Pr₂Fe₁₄B | 1.58 | 1.56 [34] | 12.4 | 8.7 [34] |
+| Dy₂Fe₁₄B | 0.69 | 0.69 [36] | 15.6 | 15.0 [36] |
+| Ce₂Fe₁₄B | 1.22 | 1.17 [34] | 2.0 | 2.6 [34] |
+
+| `rare_earth_magnet` | `magmats` | Measured |
+|---|---|---|
+| Nd₂Fe₁₄B, saturation at 100, 179 and 257 °C | 1.47, 1.28 and 0.96 T | 1.46, 1.26 and 0.96 T [29] |
+| Nd₂Fe₁₄B, anisotropy field at 127 °C | 5.8 T | 5.5 T [35] |
+| The same with 38 % of cerium, at 27 and 127 °C | 5.6 and 4.2 T | 6.2 and 4.7 T [35] |
+| Nd₂Fe₁₄B, K₁ at 20, 100 and 150 °C | 4.7, 3.6 and 2.9 MJ/m³ | 4.0, 2.5 and 2.0 MJ/m³ [30] |
+| Nd₂Fe₁₄B leans from the axis below | 102 K | 135 to 144 K [34, 35] |
+| Ho₂Fe₁₄B leans from the axis below | 68 K | 57.6 K [29] |
+| Er₂Fe₁₄B turns to the plane below | 294 K | 326 K [37] |
+
+The saturation of Nd₂Fe₁₄B is within 2 % from 39 to 559 K. The measurements of its anisotropy do not agree with each other. Hot, the calculation is 6 % above the anisotropy field of one paper, and 40 % above the K₁ of another one. The field of praseodymium is 40 % too high. The model has the right order of the rare earths and the right side of the easy direction in all of them, and it is less good when it is cold. These rows are from [`rare_earth.py`](benchmarks/rare_earth.py).
 
 | Spirals and skyrmions | `magmats` | Known | Source of the known value |
 |---|---|---|---|
@@ -344,8 +383,10 @@ In the metals this package has ten shells of neighbours, and the calculation has
 - The block has a whole number of turns of a spiral, so the length of the spiral does not change with the temperature or the field. To find the best length, compare the energies of several blocks.
 - `ground_state` gives the best of its copies. With many states of almost the same energy, there can be a better one.
 - `read_tb2j` does not read the symmetric anisotropic exchange.
-- The atoms have fixed places, so there are no random alloys yet.
-- `permanent_magnet` does not have the change of the energy with the angle around the axis z, the defects of a real magnet or its own field.
+- The atoms of a simulation have fixed places, so there are no random alloys yet.
+- `permanent_magnet` and `rare_earth_magnet` do not have the change of the energy with the angle around the axis z, the defects of a real magnet or its own field.
+- `rare_earth_magnet` is for R₂Fe₁₄B with the same volume for all the rare earths, which changes about 2 %. Both places of the rare earth have the same crystal field. It does not have samarium, because its excited levels are too close.
+- With more than 25 % of dysprosium the calculated magnet does not lean from its axis when it is cold, and the real one does. Use mixtures at room temperature and above.
 - The number of steps is not a time. For the dynamics of the spins use [VAMPIRE](https://vampire.york.ac.uk/), [Spirit](https://spirit-code.github.io/), [UppASD](https://github.com/UppASD/UppASD) or [Sunny](https://github.com/SunnySuite/Sunny.jl).
 - With dipoles each atom feels all the others, so the time grows with the square of the number of atoms. Use up to some thousands.
 - A crystal with dipoles is a long needle or a sample with domains. Its surface makes no field.
@@ -353,7 +394,7 @@ In the metals this package has ten shells of neighbours, and the calculation has
 
 ## Examples
 
-The [notebook](examples/magmats.ipynb) has a short tour, and it also works [in the browser](https://colab.research.google.com/github/Alisama20/magmats/blob/main/examples/magmats.ipynb). [`magnetization.py`](examples/magnetization.py), [`garnet.py`](examples/garnet.py), [`permanent.py`](examples/permanent.py), [`cooling.py`](examples/cooling.py), [`skyrmions.py`](examples/skyrmions.py), [`quantum.py`](examples/quantum.py), [`dipoles.py`](examples/dipoles.py) and [`domains.py`](examples/domains.py) make the pictures of this page. They need Matplotlib: `pip install "magmats[examples]"`.
+The [notebook](examples/magmats.ipynb) has a short tour, and it also works [in the browser](https://colab.research.google.com/github/Alisama20/magmats/blob/main/examples/magmats.ipynb). [`magnetization.py`](examples/magnetization.py), [`garnet.py`](examples/garnet.py), [`rare_earth.py`](examples/rare_earth.py), [`permanent.py`](examples/permanent.py), [`cooling.py`](examples/cooling.py), [`skyrmions.py`](examples/skyrmions.py), [`quantum.py`](examples/quantum.py), [`dipoles.py`](examples/dipoles.py) and [`domains.py`](examples/domains.py) make the pictures of this page. They need Matplotlib: `pip install "magmats[examples]"`.
 
 [The method](docs/method.md) explains the equations and the algorithms.
 
@@ -393,6 +434,13 @@ Bugs, questions and new materials are welcome in the [issues](https://github.com
 28. Y. Toga, M. Matsumoto, S. Miyashita, H. Akai, S. Doi, T. Miyake and A. Sakuma, *Physical Review B* **94**, 174433 (2016).
 29. S. Hirosawa et al., *Journal of Applied Physics* **59**, 873 (1986), in the figure of Q. Gong et al., *Physical Review B* **99**, 214409 (2019).
 30. K.-D. Durst and H. Kronmüller, *Journal of Magnetism and Magnetic Materials* **59**, 86 (1986), in the figure of [28].
+31. V. T. C. Lai and C. E. Patrick, [arXiv:2603.29476](https://arxiv.org/abs/2603.29476) (2026).
+32. M. Yamada, H. Kato, H. Yamamoto and Y. Nakagawa, *Physical Review B* **38**, 620 (1988).
+33. J. F. Herbst, *Reviews of Modern Physics* **63**, 819 (1991).
+34. The values that N. B. Kolchugina et al., *Crystals* **10**, 518 (2020), take from [29, 33] and other papers.
+35. M. A. Susner et al., [arXiv:1508.07792](https://arxiv.org/abs/1508.07792) (2015).
+36. The values of [29] in M. Nishino, H. Hayasaka and S. Miyashita, *Journal of Applied Physics* **136**, 033904 (2024).
+37. H. C. Abache and J. Oesterreicher, *Journal of Applied Physics* **60**, 3671 (1986).
 
 ## Author
 
