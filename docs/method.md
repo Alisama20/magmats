@@ -245,7 +245,9 @@ A grain has too many atoms, so `coercive_field` uses a continuous direction $`\m
 E = \int \Big[ A (\nabla \mathbf{m})^2 + K_1 s^2 + K_2 s^4 + K_3 s^6 - \frac{J_s}{\mu_0} \, \mathbf{m} \cdot \Big( \frac{\mathbf{B}_d}{2} + \mathbf{B} \Big) \Big] dV , \qquad s = \sin \theta .
 ```
 
-The grain is a cube. Its own field is largest at the corners, and there the reversal starts, in a nucleus of some nanometres. Only a box of $`16 \sqrt{A / K_1}`$, plus the layers, has cells. The field between the cells comes from the formulas of Newell and others [39] with a Fourier transform. The rest of the grain is uniform, and its field is the one of the whole cube minus the one of the box, both with a formula. The last cells of the box do not turn, because a nucleus at the cut would cost only a half. The constants of a cell with two layers are the mean over its volume, so a skin can be thinner than a cell. With cells of $`0.55`$ instead of $`0.75 \sqrt{A / K_1}`$, or with a box 40 % larger, the coercive field changes less than 1 %.
+The grain is a cube. Its own field is largest at the corners, and there the reversal starts, in a nucleus of some nanometres. Only a box of $`16 \sqrt{A / K_1}`$, plus the layers, has cells. The field between the cells comes from the formulas of Newell and others [39] with a Fourier transform. The rest of the grain is uniform, and its field is the one of the whole cube minus the one of the box, both with a formula. The last cells of the box do not turn, because a nucleus at the cut would cost only a half. The constants of a cell with two layers are the mean over its volume, so a skin can be thinner than a cell. With cells of $`0.55`$ instead of $`0.75 \sqrt{A / K_1}`$, or with a box 40 % larger, the coercive field of Nd₂Fe₁₄B changes less than 1 %.
+
+This is only good for a hard magnet. The field of the grain across its axis changes with the logarithm of the distance to the corner, so in a softer magnet the spins lean far from the box too. With a box 50 % larger the result changes up to 2 % if the anisotropy field is three times the saturation, and up to 4 % if it is 2.2 times, but more than 10 % if it is 1.6 times. Below twice the saturation the result of a large grain is a NaN. In a small grain all the cells can turn, and there is no limit.
 
 Without heat, I raise the field and find the least energy each time, until the corner turns. The steps are the ones of Barzilai and Borwein [40], and I first solve the exchange and the anisotropy of a uniform crystal for the slope, with a cosine transform. That makes the number of steps two to four times smaller.
 
@@ -339,6 +341,8 @@ The constants of [7], [15] and [28] and the ones of TB2J [11] count each pair tw
 - The field of a uniform cube from the cells against its formula, and the field of the corner against the one in the whole cube.
 - The slope of the energy of a grain with layers against differences, and the slope of the barrier against the moment.
 - The coercive field with a whole grain against the one with only its corner.
+- The coercive field of a cold crystal that turns as a whole against its formula, and the one of a small soft grain with a hard shell against the mean of the constants.
+- The barrier with a spring that is too soft or too stiff against the usual one.
 - The quantum change $`w`$ against the exact levels of two spins of length 8, with anisotropy and with $`D`$.
 - Critical temperatures of two models with spins of 1 against series.
 - The sums of the force between dipoles against known patterns [26], against a larger cell and in the three dimensions.

@@ -93,7 +93,8 @@ class CoerciveField:
         The same without heat.
     nucleus
         Activation volume in nm³: how much the barrier falls with the field, divided by the
-        saturation. A nucleus that has turned around completely has half of it.
+        saturation. A nucleus that has turned around completely has half of it. It is infinite if
+        the whole grain turns at once.
     """
 
     temperatures: Array
@@ -119,6 +120,10 @@ def coercive_field(
     field of the grain on itself and the applied field. Without heat, the grain turns when it is
     not stable. With heat, it turns when the barrier is only ``ln(1e11 seconds)`` times ``k_B T``,
     which is 25 for one second. It takes some seconds for each temperature.
+
+    A large grain has to be hard: with an anisotropy field below twice the saturation the result is
+    NaN. The field of a grain like that turns its inside far from the corner, and here only the
+    corner can turn.
 
     Parameters
     ----------
@@ -178,6 +183,8 @@ def coercive_field(
 
     def solve(number: int) -> tuple[float, float, float]:
         corner = _corner(size, [*layers[number], (0.0, cores[number])], angle)
+        if np.isfinite(corner.limit) and corner.top < 2 * corner.core.saturation:
+            return np.nan, np.nan, np.nan
         return _resist(corner, trials * _BOLTZMANN * magnet.temperatures[number])
 
     _demagnetization(8)  # compile and load before the threads
@@ -282,6 +289,8 @@ class _Corner:
         bend = 2 - 2 * np.cos(np.pi * np.arange(cells) / cells)
         bend = bend[:, None, None] + bend[:, None] + bend
         self.waves = 2 * before.stiffness / side**2 * bend + 2 * self.scale
+        # In a small grain all the cells can turn, and there is nothing outside.
+        self.limit = self.whole() if size > width else np.inf
 
     def rest(self, field: float) -> Array:
         """Direction of the inside of a large grain in an opposite field, or NaN if it turns."""
@@ -294,6 +303,19 @@ class _Corner:
         falls = np.flatnonzero(np.diff(energy) > 0)
         best = theta[falls[0]] if len(falls) else np.nan
         return np.array([np.sin(best), 0.0, np.cos(best)])
+
+    def whole(self) -> float:
+        """Find the opposite field where the inside of a large grain turns by itself."""
+        low, high = 0.0, self.top
+        while np.isfinite(self.rest(high)[0]):
+            low, high = high, 1.5 * high
+        while high - low > 1e-4 * high:
+            middle = (low + high) / 2
+            if np.isfinite(self.rest(middle)[0]):
+                low = middle
+            else:
+                high = middle
+        return low
 
     def own_field(self, spins: Array) -> Array:
         """Field that the cells of the corner make on themselves, in tesla."""
@@ -325,7 +347,9 @@ class _Corner:
 
         The spring holds the moment of the corner along the field at the value ``hold``.
         """
-        applied = field * self.direction + self.outside @ self.rest(field)
+        applied = field * self.direction
+        if np.isfinite(self.limit):
+            applied = applied + self.outside @ self.rest(field)
         pull = self.window[..., None] * self.density * self.direction
 
         def slope_of(spins: Array) -> tuple[float, float, Array]:
@@ -392,10 +416,12 @@ class _Corner:
         spins = self.start()
         field, step = 0.0, self.top / 5
         while step > precision * max(field, 0.05 * self.top):
-            stable = np.isfinite(self.rest(field + step)[0])
-            new = self.relax(spins, field + step)[0] if stable else spins
-            if not stable or self.turned(new):
+            step = min(step, self.limit - field)
+            new = self.relax(spins, field + step)[0]
+            if self.turned(new):
                 step /= 2
+            elif field + step >= self.limit:
+                return self.limit
             else:
                 field, spins = field + step, new
         return float(field + step / 2)
@@ -435,7 +461,14 @@ class _Corner:
                     step *= 1.3
                 below = (trial, push, new, energy)
             else:
-                above, spins = (trial, push), new
+                above = (trial, push)
+                if below is None:
+                    # The last nucleus is too large for this field. Pull it back harder.
+                    if turn == 12:
+                        break
+                    step *= 1.5
+                    if not self.turned(new):
+                        spins = new
             if below is None or above is None:
                 continue
             gap = (above[0] - below[0]) * self.spring / unit
@@ -460,7 +493,7 @@ class _Corner:
 
         The energy is infinite if it is above ``most``.
         """
-        if not np.isfinite(self.rest(field)[0]):
+        if field > self.limit:
             return 0.0, 0.0
         spins, rest, _ = self.relax(self.start(), field)
         if self.turned(spins):
@@ -504,6 +537,8 @@ def _resist(corner: _Corner, heat: float) -> tuple[float, float, float]:
     low, high = 0.0, cold
     field = 0.85 * cold
     volume = 0.0
+    if cold == corner.limit and corner.barrier(0.998 * cold, heat)[0] > heat:
+        return cold, cold, np.inf  # the inside turns before the heat can make a nucleus
     while high - low > 2e-3 * cold:
         energy, slope = corner.barrier(field, 3 * heat)
         if slope > 0:

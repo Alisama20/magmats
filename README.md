@@ -352,7 +352,7 @@ The saturation of Nd₂Fe₁₄B is within 2 % from 39 to 559 K. The measurement
 |---|---|---|
 | Coercive field without heat | 5.24 T | 5.29 T |
 | Coercive field with heat, at 27 °C | 3.84 T | 3.94 T |
-| Side of the nucleus | 4.37 nm | 4.38 nm |
+| Side of the nucleus | 4.38 nm | 4.38 nm |
 
 | Coercive field of real magnets at 20 °C | `magmats` | Measured |
 |---|---|---|
@@ -451,6 +451,7 @@ In the metals this package has ten shells of neighbours, and the calculation has
 - The atoms of a simulation have fixed places, so there are no random alloys yet.
 - `permanent_magnet` and `rare_earth_magnet` do not have the change of the energy with the angle around the axis z, the defects of a real magnet or its own field.
 - `coercive_field` has one grain with the shape of a cube, and the grains around it are only a number. The skin has no anisotropy, and a real one is not so simple. Take its thickness from a measured magnet, and then change the temperature, the grain or the layers.
+- `coercive_field` is for hard magnets, because only the corner of a large grain can turn. With a larger corner the result changes less than 1 % if the anisotropy field is 4.5 times the saturation, and up to 4 % if it is 2.2 times. Below twice the saturation the result is a NaN.
 - With a skin of 2 nm the calculation of [39], for a grain with twelve faces, gives 3.2 T and I get 1.3 T. The corners of a cube are sharper. The gain of a shell with dysprosium is 54 % there and 73 % here.
 - `rare_earth_magnet` is for R₂Fe₁₄B with the same volume for all the rare earths, which changes about 2 %. Both places of the rare earth have the same crystal field. It does not have samarium, because its excited levels are too close.
 - With more than 25 % of dysprosium the calculated magnet does not lean from its axis when it is cold, and the real one does. Use mixtures at room temperature and above.

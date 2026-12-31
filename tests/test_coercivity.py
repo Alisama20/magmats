@@ -120,6 +120,32 @@ def test_the_spring_does_not_change_the_barrier():
     np.testing.assert_allclose(found[1], found[0], rtol=0.03)
 
 
+def test_a_hard_shell_holds_a_small_soft_grain():
+    core = _Phase(1.0, 1000.0, np.array([1.0, 0.0, 0.0]))
+    shell = core._replace(anisotropy=np.array([10.0, 0.0, 0.0]))
+    corner = _corner(4.0, [(0.5, shell), (0.0, core)], 45.0)
+    mean = 10 - 9 * (3 / 4) ** 3  # MJ/m3, because all the grain turns together
+    np.testing.assert_allclose(corner.static(0.002), 0.4 * np.pi * mean, rtol=0.01)
+
+
+def test_the_inside_of_a_large_grain_turns_by_itself():
+    result = coercive_field(HardMagnet([4], [1.61], [[4.0, 0.9]], [7.7]), angle=45)
+    tilt = np.linspace(1e-4, np.pi / 2, 100001)
+    torque = np.sin(2 * tilt) * (4.0 + 2 * 0.9 * np.sin(tilt) ** 2)
+    whole = 0.4 * np.pi / 1.61 * np.max(torque / np.sin(tilt + np.pi / 4))
+    np.testing.assert_allclose(result.field, whole, rtol=1e-3)
+    assert result.field == result.static
+    assert np.isinf(result.nucleus)
+
+
+def test_a_large_grain_has_to_be_hard():
+    magnet = HardMagnet([293, 400], [1.0, 1.0], [2.5, 0.75], [8.0, 6.0])  # 6.3 and 1.9 T
+    result = coercive_field(magnet, skin=0.5)
+    for values in (result.field, result.static, result.nucleus):
+        np.testing.assert_array_equal(np.isfinite(values), [True, False])
+    assert np.isfinite(coercive_field(magnet, size=10).field).all()
+
+
 def test_barrier_of_a_soft_grain_with_any_spring():
     material = _Phase(1.5, 10.0, np.array([0.5, 0.0, 0.0]))
     found = []
