@@ -4,6 +4,14 @@ The format is the one of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-31
+
+### Added
+
+- `coercive_field` gives the opposite field that a real magnet resists against the temperature, with the size of its grains, a damaged skin, a shell of another magnet, the grains around and the heat ([#21](https://github.com/Alisama20/magmats/issues/21)).
+- `HardMagnet` holds measured constants of a magnet for it, and `rare_earth_magnet` now also gives the exchange stiffness.
+- A benchmark of the coercive field against another calculation and against measured magnets of several grain sizes and temperatures, and an example.
+
 ## [0.6.0] - 2026-12-30
 
 ### Added

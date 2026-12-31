@@ -6,13 +6,14 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Alisama20/magmats/blob/main/examples/magmats.ipynb)
 
-**From exchange constants to the properties of a magnet: critical temperature, magnetization, anisotropy and magnetic cooling, in real units and with errors.**
+**From exchange constants to the properties of a magnet: critical temperature, magnetization, anisotropy, coercive field and magnetic cooling, in real units.**
 
 Calculations of electrons give the exchange between two atoms. A designer needs to know how strong the magnet of a hot motor is, or how many degrees another one cools a refrigerator. `magmats` goes from the first to the second with a Monte Carlo simulation of the spins, in a few lines of Python.
 
 <img width="860" alt="Magnetization of cobalt, iron, gadolinium and chromium triiodide against temperature. It falls to zero at the measured Curie temperatures" src="docs/images/magnetization.png">
 
 - **Magnets of electric motors**: saturation, anisotropy field and energy product of Nd₂Fe₁₄B with dysprosium, terbium, praseodymium or cerium, at any temperature and in milliseconds.
+- **Coercive field** of a real magnet: size of its grains, damaged surface, layers with dysprosium and heat, in some seconds.
 - **Permanent magnets** of your own material, with a simulation that holds the direction of the magnetization.
 - **Any order**: ferromagnets, antiferromagnets, ferrimagnets and spirals. The program finds the order by itself.
 - **Skyrmions**: Dzyaloshinskii-Moriya exchange, the state with the least energy, and its topological charge.
@@ -115,7 +116,50 @@ better.energy_product  # 463 and 333
 
 At 150 °C, 10 % of dysprosium gives 8 % more field and takes 9 % of the energy product. Terbium costs the same energy and protects almost twice as much. Cerium is cheap, and it takes both.
 
-Each ion has its quantum levels in the crystal field and in the field of the iron. The constants are from papers. The ones of the crystal field come from the magnetization curves of these compounds [32], and all the compounds and mixtures share them. I do not change any constant to agree with the table. `rare_earth_magnet` knows Y, La, Ce, Pr, Nd, Gd, Tb, Dy, Ho, Er, Tm, Yb and Lu. The [table](#accuracy) has the measurements. A real magnet has defects, and its coercive field is several times smaller than the anisotropy field.
+Each ion has its quantum levels in the crystal field and in the field of the iron. The constants are from papers. The ones of the crystal field come from the magnetization curves of these compounds [32], and all the compounds and mixtures share them. I do not change any constant to agree with the table. `rare_earth_magnet` knows Y, La, Ce, Pr, Nd, Gd, Tb, Dy, Ho, Er, Tm, Yb and Lu. The [table](#accuracy) has the measurements. A real magnet has defects, and its coercive field is several times smaller than the anisotropy field. The next section calculates it.
+
+## Coercive field of a real magnet
+
+Nd₂Fe₁₄B has an anisotropy field of more than 6 T, and a sintered magnet of it turns around at 1.25 T. `coercive_field` finds where the rest goes:
+
+```python
+from magmats import HardMagnet, coercive_field
+
+magnet = HardMagnet(  # measured constants at 20 and 100 °C
+    temperatures=[293, 373],
+    saturation=[1.61, 1.46],  # tesla
+    anisotropy=[[4.01, 0.86], [2.54, 0.57]],  # K1 and K2 in MJ/m3
+    stiffness=[7.8, 6.4],  # pJ/m
+)
+coercive_field(magnet).field  # a perfect grain of 5 micrometres: 2.9 and 1.7 T
+coercive_field(magnet, skin=0.5).field  # with 0.5 nm of damaged surface: 2.0 and 1.3 T
+coercive_field(magnet, skin=0.5, neighbors=0.5).field  # and grains around: 1.2 and 0.6 T
+```
+
+<img width="860" alt="Two charts. The bars go from the anisotropy field of 6.3 tesla to 3.8 with the own field and a tilt, 2.6 with a damaged skin, 2.0 with heat and 1.2 with the grains around, and the measured value is 1.2. In the second chart the calculated coercive field falls from 1.2 tesla at 20 °C to almost zero at 180 °C, close to the measured circles" src="docs/images/coercivity.png">
+
+*A sintered magnet of Nd₁₅Fe₇₇B₈. The circles are measured [41].*
+
+The only number that I choose is the thickness of the damaged skin, 0.5 nm, and it is the same for all the magnets of the [table](#accuracy). `neighbors` is the field of the grains around, as a part of the saturation. If a layer that is not magnetic keeps the grains apart, each one turns on its own. Then half of them have turned at the coercive field, and their fields cancel: it is 0. If the grains touch, the reversal goes from one to the next, and the ones above the corner have already turned: it is 0.5.
+
+It also takes the result of `rare_earth_magnet`, and a shell of another magnet around each grain. Factories put dysprosium only there, by diffusion, because the reversal starts at the surface. How much does it save?
+
+```python
+from magmats import rare_earth_magnet
+
+plain = rare_earth_magnet("Nd", 423)  # 150 °C
+uniform = rare_earth_magnet({"Nd": 0.78, "Dy": 0.22}, 423)
+strong = rare_earth_magnet({"Nd": 0.7, "Dy": 0.3}, 423)
+real = {"skin": 0.5, "neighbors": 0.5}
+
+coercive_field(plain, **real).field  # 0.67 T
+coercive_field(uniform, **real).field  # 1.13 T
+coercive_field(plain, **real, shell=(strong, 4)).field  # 1.13 T
+```
+
+A shell of 4 nm does the same as 22 % of dysprosium in the whole magnet. In a grain of 5 µm that is 150 times less dysprosium. This is a limit for a perfect shell, and the ones of real magnets are much thicker.
+
+A program with equal cells in the whole grain stops at some hundreds of nanometres. Here only the corner where the reversal starts has cells, and the field of the rest has a formula. So a grain of 5 µm costs the same as one of 50 nm.
 
 ## Permanent magnets of your own
 
@@ -304,6 +348,27 @@ The saturation is about 5 % low, and a third of this is from the calculated mome
 
 The saturation of Nd₂Fe₁₄B is within 2 % from 39 to 559 K. The measurements of its anisotropy do not agree with each other. Hot, the calculation is 6 % above the anisotropy field of one paper, and 40 % above the K₁ of another one. The field of praseodymium is 40 % too high. The model has the right order of the rare earths and the right side of the easy direction in all of them, and it is less good when it is cold. These rows are from [`rare_earth.py`](benchmarks/rare_earth.py).
 
+| Cube of Nd₂Fe₁₄B of 40 nm without defects | `magmats` | Calculation [38] |
+|---|---|---|
+| Coercive field without heat | 5.24 T | 5.29 T |
+| Coercive field with heat, at 27 °C | 3.84 T | 3.94 T |
+| Side of the nucleus | 4.38 nm | 4.38 nm |
+
+| Coercive field of real magnets at 20 °C | `magmats` | Measured |
+|---|---|---|
+| Nd-Fe-B with grains of 55 nm, apart | 2.57 T | 2.66 T [40] |
+| 88 nm, apart | 2.51 T | 2.61 T [40] |
+| 346 nm, apart | 2.34 T | 2.41 T [40] |
+| 789 nm, apart | 2.24 T | 1.95 T [40] |
+| 8.3 µm, sintered | 1.19 T | 1.40 T [40] |
+| 5 µm, sintered | 1.24 T | 1.25 T [41] |
+| The same at 60, 100, 139 and 180 °C | 0.73, 0.56, 0.35 and 0.05 T | 0.80, 0.50, 0.33 and 0.18 T [41] |
+| With 20 % of dysprosium, 5.9 µm, apart | 2.98 T | 3.32 T [42] |
+
+All of them have the same skin of 0.5 nm, which I chose with the first three. The crystal has the measured constants [29, 30], and the one with dysprosium the ones of `rare_earth_magnet`. The paper of the last magnet found that the dysprosium also makes the layer between the grains less magnetic. If its grains touch, I get 2.26 T, so the calculation agrees with that explanation.
+
+With the constants of `rare_earth_magnet` the magnets without dysprosium come out about 10 % too strong when the grains are apart. When the magnet is sintered and hot they come out much too strong: 0.98 T instead of 0.50 T at 100 °C. Use them to compare magnets, and measured constants if you need the value. [`coercivity.py`](benchmarks/coercivity.py) makes these tables in one minute.
+
 | Spirals and skyrmions | `magmats` | Known | Source of the known value |
 |---|---|---|---|
 | Layers of triangles with opposite spins, critical temperature | 0.9520(9) | 0.957 | simulation [14] |
@@ -385,6 +450,9 @@ In the metals this package has ten shells of neighbours, and the calculation has
 - `read_tb2j` does not read the symmetric anisotropic exchange.
 - The atoms of a simulation have fixed places, so there are no random alloys yet.
 - `permanent_magnet` and `rare_earth_magnet` do not have the change of the energy with the angle around the axis z, the defects of a real magnet or its own field.
+- `coercive_field` has one grain with the shape of a cube, and the grains around it are only a number. The skin has no anisotropy, and a real one is not so simple. Take its thickness from a measured magnet, and then change the temperature, the grain or the layers.
+- `coercive_field` is for hard magnets, because only the corner of a large grain can turn. With a larger corner the result changes less than 1 % if the anisotropy field is 4.5 times the saturation, and up to 4 % if it is 2.2 times. Below twice the saturation the result is a NaN.
+- With a skin of 2 nm the calculation of [39], for a grain with twelve faces, gives 3.2 T and I get 1.3 T. The corners of a cube are sharper. The gain of a shell with dysprosium is 54 % there and 73 % here.
 - `rare_earth_magnet` is for R₂Fe₁₄B with the same volume for all the rare earths, which changes about 2 %. Both places of the rare earth have the same crystal field. It does not have samarium, because its excited levels are too close.
 - With more than 25 % of dysprosium the calculated magnet does not lean from its axis when it is cold, and the real one does. Use mixtures at room temperature and above.
 - The number of steps is not a time. For the dynamics of the spins use [VAMPIRE](https://vampire.york.ac.uk/), [Spirit](https://spirit-code.github.io/), [UppASD](https://github.com/UppASD/UppASD) or [Sunny](https://github.com/SunnySuite/Sunny.jl).
@@ -394,7 +462,7 @@ In the metals this package has ten shells of neighbours, and the calculation has
 
 ## Examples
 
-The [notebook](examples/magmats.ipynb) has a short tour, and it also works [in the browser](https://colab.research.google.com/github/Alisama20/magmats/blob/main/examples/magmats.ipynb). [`magnetization.py`](examples/magnetization.py), [`garnet.py`](examples/garnet.py), [`rare_earth.py`](examples/rare_earth.py), [`permanent.py`](examples/permanent.py), [`cooling.py`](examples/cooling.py), [`skyrmions.py`](examples/skyrmions.py), [`quantum.py`](examples/quantum.py), [`dipoles.py`](examples/dipoles.py) and [`domains.py`](examples/domains.py) make the pictures of this page. They need Matplotlib: `pip install "magmats[examples]"`.
+The [notebook](examples/magmats.ipynb) has a short tour, and it also works [in the browser](https://colab.research.google.com/github/Alisama20/magmats/blob/main/examples/magmats.ipynb). [`magnetization.py`](examples/magnetization.py), [`garnet.py`](examples/garnet.py), [`rare_earth.py`](examples/rare_earth.py), [`coercivity.py`](examples/coercivity.py), [`permanent.py`](examples/permanent.py), [`cooling.py`](examples/cooling.py), [`skyrmions.py`](examples/skyrmions.py), [`quantum.py`](examples/quantum.py), [`dipoles.py`](examples/dipoles.py) and [`domains.py`](examples/domains.py) make the pictures of this page. They need Matplotlib: `pip install "magmats[examples]"`.
 
 [The method](docs/method.md) explains the equations and the algorithms.
 
@@ -441,6 +509,11 @@ Bugs, questions and new materials are welcome in the [issues](https://github.com
 35. M. A. Susner et al., [arXiv:1508.07792](https://arxiv.org/abs/1508.07792) (2015).
 36. The values of [29] in M. Nishino, H. Hayasaka and S. Miyashita, *Journal of Applied Physics* **136**, 033904 (2024).
 37. H. C. Abache and J. Oesterreicher, *Journal of Applied Physics* **60**, 3671 (1986).
+38. J. Fischbacher et al., *Applied Physics Letters* **111**, 072404 (2017), [arXiv:1708.01880](https://arxiv.org/abs/1708.01880).
+39. S. Bance, J. Fischbacher and T. Schrefl, *Journal of Applied Physics* **117**, 17A733 (2015), [arXiv:1603.08365](https://arxiv.org/abs/1603.08365).
+40. S. Bance et al., *Journal of Applied Physics* **116**, 233903 (2014), [arXiv:1603.08239](https://arxiv.org/abs/1603.08239).
+41. M. Sagawa et al., *Journal of Applied Physics* **61**, 3559 (1987), in the figure of J. Fischbacher et al., [arXiv:1903.11922](https://arxiv.org/abs/1903.11922).
+42. X. Tang et al., [*NPG Asia Materials* **15**, 50](https://doi.org/10.1038/s41427-023-00498-5) (2023).
 
 ## Author
 

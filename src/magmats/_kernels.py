@@ -522,3 +522,55 @@ def run(
                     series[r, step - warm, -1] = quantum_weight(
                         own, neighbours, planar, axial, twist, easy, roots, beta
                     )
+
+
+@njit(cache=True, fastmath=True, nogil=True)
+def grain_energy(spins, stiffness, anisotropy, side, slope):
+    """Exchange and anisotropy of cubic cells: their sum in MJ/m³ and the slope of each cell."""
+    nx, ny, nz = stiffness.shape
+    total = 0.0
+    near = 2 / side**2
+    for i in range(nx):
+        for j in range(ny):
+            for k in range(nz):
+                x, y, z = spins[i, j, k]
+                own = stiffness[i, j, k]
+                gx = gy = gz = 0.0
+                if own > 0:
+                    for p, q, r in (
+                        (i - 1, j, k), (i + 1, j, k), (i, j - 1, k),
+                        (i, j + 1, k), (i, j, k - 1), (i, j, k + 1),
+                    ):  # fmt: skip
+                        if 0 <= p < nx and 0 <= q < ny and 0 <= r < nz:
+                            other = stiffness[p, q, r]
+                            c = near * 2 * own * other / (own + other)
+                            dx = x - spins[p, q, r, 0]
+                            dy = y - spins[p, q, r, 1]
+                            dz = z - spins[p, q, r, 2]
+                            gx += c * dx
+                            gy += c * dy
+                            gz += c * dz
+                            total += c * (dx * dx + dy * dy + dz * dz) / 4
+                first, second, third = anisotropy[i, j, k]
+                across = x * x + y * y
+                total += across * (first + across * (second + across * third))
+                gz -= 2 * z * (first + across * (2 * second + across * 3 * third))
+                slope[i, j, k, 0] = gx
+                slope[i, j, k, 1] = gy
+                slope[i, j, k, 2] = gz
+    return total
+
+
+@njit(cache=True, fastmath=True, nogil=True)
+def grain_waves(factors, waves):
+    """Multiply the transform of the moments by the symmetric factors, in place."""
+    _, nx, ny, nz = waves.shape
+    for i in range(nx):
+        for j in range(ny):
+            for k in range(nz):
+                x, y, z = waves[0, i, j, k], waves[1, i, j, k], waves[2, i, j, k]
+                xx, yy, zz = factors[0, i, j, k], factors[1, i, j, k], factors[2, i, j, k]
+                xy, xz, yz = factors[3, i, j, k], factors[4, i, j, k], factors[5, i, j, k]
+                waves[0, i, j, k] = xx * x + xy * y + xz * z
+                waves[1, i, j, k] = xy * x + yy * y + yz * z
+                waves[2, i, j, k] = xz * x + yz * y + zz * z

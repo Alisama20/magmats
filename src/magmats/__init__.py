@@ -1,6 +1,7 @@
 """Magnetic materials: from exchange constants to Curie temperature, magnetization and cooling."""
 
 from .analysis import Cooling, Curie, calibrate, cooling, curie_temperature, quantum_exchange
+from .coercivity import CoerciveField, HardMagnet, coercive_field
 from .crystal import (
     Bond,
     Crystal,
@@ -36,16 +37,18 @@ from .rare_earth import RareEarthMagnet, rare_earth_magnet
 from .simulate import Simulation, simulate
 from .textures import GroundState, ground_state, topological_charge
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 __all__ = [
     "BOLTZMANN",
     "MAGNETON",
     "Bond",
+    "CoerciveField",
     "Cooling",
     "Crystal",
     "Curie",
     "GroundState",
+    "HardMagnet",
     "Material",
     "Order",
     "PermanentMagnet",
@@ -56,6 +59,7 @@ __all__ = [
     "chain",
     "chromium_triiodide",
     "cobalt",
+    "coercive_field",
     "cooling",
     "cubic",
     "curie_temperature",

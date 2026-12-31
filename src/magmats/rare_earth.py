@@ -63,6 +63,7 @@ _IRON: Final = (0.77, 1.21, 0.11)
 _VOLUME: Final = 8.80**2 * 12.19  # of a cell in cubic angstrom
 _SITES: Final = 8  # rare earths in a cell
 _IRON_MOMENT: Final = 125.34  # of a cell in Bohr magnetons
+_STIFFNESS: Final = 7.7  # of Nd2Fe14B in pJ/m at 300 K, as J. Fischbacher et al. (2017) take it
 _DENSITY: Final = _JOULE * 1e24 / _VOLUME  # from meV in a cell to MJ/m3
 
 
@@ -107,6 +108,15 @@ class RareEarthMagnet:
     anisotropy_field: Array
     iron_moment: Array = dataclasses.field(repr=False)
     ion_moments: dict[str, Array] = dataclasses.field(repr=False)
+
+    @property
+    def stiffness(self) -> Array:
+        """Exchange stiffness in pJ/m, from the measured one of Nd2Fe14B at 300 K.
+
+        It goes with the square of the moment of the iron.
+        """
+        usual = _IRON_MOMENT / 4 * _iron_order(np.array([300 / _CURIE["Nd"]]))
+        return np.asarray(_STIFFNESS * (self.iron_moment / usual) ** 2)
 
     @property
     def energy_product(self) -> Array:
